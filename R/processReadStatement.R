@@ -1,6 +1,6 @@
 .parse_header_read = function(statement) {
   pattern = paste0(
-    "^([a-z][a-z0-9_.]*)(\\s*\\([^)]*\\))?\\s+from\\s+file\\s+",
+    '^([a-z][a-z0-9_.]*)(\\s*\\((?:[^"()]|"[^"]*")*\\))?\\s+from\\s+file\\s+',
     "([a-z][a-z0-9_.]*)\\s+header\\s+\"([^\"]+)\""
   )
   command = trimws(statement$parsed$equation)
@@ -184,9 +184,14 @@
   if (is.null(previous)) {
     values = .tablo_header_values(selection, values, read$target,
                                  read$file, read$header)
-    if (isTRUE(read$integer) && (!is.numeric(values) ||
-        any(is.infinite(values) | values != trunc(values), na.rm = TRUE))) {
-      stop(sprintf('READ %s from file %s header "%s" requires integer values',
+    numeric_values = is.numeric(values) && !is.complex(values)
+    if (isTRUE(read$integer)) {
+      if (!numeric_values || any(is.infinite(values) | values != trunc(values), na.rm = TRUE)) {
+        stop(sprintf('READ %s from file %s header "%s" requires integer values',
+                     read$target, read$file, read$header), call. = FALSE)
+      }
+    } else if (!numeric_values) {
+      stop(sprintf('READ %s from file %s header "%s" requires numeric values',
                    read$target, read$file, read$header), call. = FALSE)
     }
   } else if (length(positions)) {

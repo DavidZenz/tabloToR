@@ -12,6 +12,15 @@
     (!("always" %in% qualifiers) && isTRUE(statement$formula_initial_default))
 }
 
+.tablo_integer_formula = function(value, target) {
+  if (!is.numeric(value) || is.complex(value) ||
+      any(!is.finite(value) | value != trunc(value))) {
+    stop(sprintf("TABLO FORMULA for INTEGER coefficient %s requires integer values",
+                 target), call. = FALSE)
+  }
+  value
+}
+
 processFormulaStatement = function(s, previous_levels = NULL){
   frm = correctFormula(s$parsed$equation)
   frm[[3L]] = .tablo_with_division(frm[[3L]], s$division)
@@ -21,6 +30,9 @@ processFormulaStatement = function(s, previous_levels = NULL){
     frm[[3L]] = if (length(ref$indices)) {
       as.call(c(list(as.name("["), previous), ref$indices))
     } else previous
+  } else if (isTRUE(s$integer_coefficient)) {
+    ref = sparse_parse_ref(frm[[2L]])
+    frm[[3L]] = call(".tablo_integer_formula", frm[[3L]], ref$name)
   }
   #frm = correctFormula(gsub(":","%:%",gsub('>==','>=',gsub('<==','<=',gsub('=','=',s$parsed$equation)))))
 

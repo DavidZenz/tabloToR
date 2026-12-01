@@ -2676,6 +2676,8 @@ sparse_apply_updates = function(state, index, spec, updates = NULL) {
           )
           if (is_update[[update_id]]) {
             value = .tablo_finite_update(value, update$target$name)
+          } else if (isTRUE(update$integer) && update$class == "formula") {
+            value = .tablo_integer_formula(value, update$target$name)
           }
           sparse_set_data_ref(
             update$target, output, bindings, index, value, source = source
@@ -2753,6 +2755,8 @@ sparse_apply_update_vectorized = function(update, state, index,
   )
   if (identical(update$class, "update")) {
     value = .tablo_finite_update(value, update$target$name)
+  } else if (isTRUE(update$integer) && update$class == "formula") {
+    value = .tablo_integer_formula(value, update$target$name)
   }
   value = as.numeric(value)
 

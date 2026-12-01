@@ -417,6 +417,7 @@ sparse_compile_spec = function(statements) {
   equation_ranks = variable_ranks
   coefficient_bounds = list()
   locked_coefficients = list()
+  parameter_coefficients = character()
   for (s in Filter(function(s) s$class == "coefficient" && !isTRUE(s$postsim),
                    statements)) {
     ref = tryCatch(sparse_parse_ref(correctFormula(s$parsed$equation)),
@@ -428,6 +429,10 @@ sparse_compile_spec = function(statements) {
     if (length(bounds)) coefficient_bounds[[ref$name]] = bounds
     locked = intersect(c("integer", "parameter"), qualifiers)
     if (length(locked)) locked_coefficients[[ref$name]] = toupper(locked[[1L]])
+    if ("parameter" %in% qualifiers ||
+        ("integer" %in% qualifiers && !"non_parameter" %in% qualifiers)) {
+      parameter_coefficients = c(parameter_coefficients, ref$name)
+    }
   }
 
   equations = list()
@@ -506,6 +511,10 @@ sparse_compile_spec = function(statements) {
       rhs = .tablo_update_expression(formula[[2L]], rhs, s$parsed$elements,
                                      product_variables)
     } else {
+      if (!isTRUE(s$postsim) && !is_initial && target$name %in% parameter_coefficients) {
+        stop(sprintf("TABLO FORMULA(ALWAYS) cannot change PARAMETER coefficient %s",
+                     target$name), call. = FALSE)
+      }
       rhs = .tablo_with_division(rhs, s$division)
     }
     update_domains = lapply(
@@ -527,6 +536,7 @@ sparse_compile_spec = function(statements) {
       target = target,
       expression = rhs,
       initial = is_initial,
+      integer = isTRUE(s$integer_coefficient),
       postsim = isTRUE(s$postsim),
       read_default = isTRUE(s$read_default),
       step_reload = isTRUE(s$step_reload),
@@ -645,6 +655,15 @@ sparse_compile_spec = function(statements) {
   post_sets = vapply(Filter(function(action) action$class == "set",
                             post_declarations), function(action) action$field, "")
   post_fields = unique(vapply(post_declarations, function(action) action$field, ""))
+  collisions = intersect(post_fields, names(equation_ranks))
+  if (length(collisions)) {
+    stop(sprintf("TABLO PostSim declaration cannot reuse ordinary field %s",
+                 collisions[[1L]]), call. = FALSE)
+  }
+  post_coefficients = vapply(
+    Filter(function(action) action$class == "coefficient", post_declarations),
+    function(action) action$field, ""
+  )
   post_actions = c(
     post_structure,
     Filter(function(update) isTRUE(update$postsim), post_updates),
@@ -654,6 +673,13 @@ sparse_compile_spec = function(statements) {
     action$statement_id
   }, integer(1)))]
   post_actions = lapply(post_actions, function(action) {
+    if (action$class %in% c("formula", "read")) {
+      target = if (action$class == "formula") action$target$name else action$field
+      if (!target %in% post_coefficients) {
+        stop(sprintf("TABLO PostSim %s target %s must be a coefficient declared in PostSim",
+                     toupper(action$class), target), call. = FALSE)
+      }
+    }
     action$sets = switch(action$class,
       set = action$field,
       coefficient = {
@@ -673,6 +699,13 @@ sparse_compile_spec = function(statements) {
   coefficient_updates = Filter(function(update) update$class == "update",
                                simulation_updates)
   updated = vapply(coefficient_updates, function(update) update$target$name, "")
+  always = vapply(Filter(function(formula) !formula$initial, ordinary_formulas),
+                  function(formula) formula$target$name, "")
+  conflicts = intersect(updated, always)
+  if (length(conflicts)) {
+    stop(sprintf("TABLO FORMULA(ALWAYS) cannot assign updated coefficient %s",
+                 conflicts[[1L]]), call. = FALSE)
+  }
   updated_bounds = coefficient_bounds[intersect(names(coefficient_bounds), updated)]
   list(
     variables = variables,

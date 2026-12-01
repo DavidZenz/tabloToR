@@ -343,10 +343,10 @@ test_that("loaded formula and read order governs every first Euler step", {
   }
 })
 
-test_that("later partial reads pick up updated values from the same slice", {
+test_that("a partially read coefficient retains its updated slice across steps", {
   lines = c(
     "set reg (north,south);", "coefficient (all,r,reg) stock(r);",
-    "formula (always)(all,r,reg) stock(r) = 5;",
+    "formula (initial)(all,r,reg) stock(r) = 5;",
     'read stock("north") from file basedata header "STOK";',
     "variable (change) a;", "variable (change) x;",
     'equation outcome x = stock("north") * a;',
@@ -1307,4 +1307,129 @@ test_that("sparse compact output refreshes ordinary formula dependencies", {
   restored = GEModel$new()
   restored$loadState(saved)
   expect_equal(restored$compactOutput$report, 60)
+})
+
+test_that("required partial reads preserve closing delimiters inside labels", {
+  lines = c(
+    'set reg read elements from file basedata header "REGS";',
+    "coefficient (all,r,reg) stock(r);",
+    "formula (initial)(all,r,reg) stock(r) = 2;",
+    'read stock("a)b") from file basedata header "STOK";',
+    "variable (change) a;", "variable (change) x;",
+    'equation outcome x = stock("a)b") * a;'
+  )
+  input = list(basedata = list(regs = c("plain", "a)b"), stok = 7))
+  for (engine in c("sparse", "legacy")) {
+    model = solve_from_tablo(lines, "a", c("a[]" = 1), engine, input)
+    expect_equal(as.numeric(model$data$stock), c(2, 7))
+    expect_equal(model$solution, c("x[]" = 7))
+    expect_error(
+      load_from_tablo(lines, "a", engine, list(basedata = input$basedata["regs"])),
+      'READ stock from file basedata header "stok" is missing'
+    )
+  }
+})
+
+test_that("PostSim writes can only target coefficients declared in PostSim", {
+  base = c(
+    "coefficient stock;", "formula (initial) stock = 2;",
+    "variable (change) a;", "variable (change) x;", "equation outcome x = stock * a;",
+    "postsim (begin);", "file (old) reports;", "coefficient report;"
+  )
+  input = list(reports = list(stok = 99))
+  for (engine in c("sparse", "legacy")) {
+    expect_error(load_from_tablo(c(base, "coefficient stock;", "postsim (end);"),
+                                 "a", engine, input),
+                 "PostSim declaration cannot reuse ordinary field stock")
+    for (field in c("stock", "x", "undeclared")) {
+      for (statement in c(sprintf("formula %s = 99;", field),
+                          sprintf('read %s from file reports header "STOK";', field))) {
+        expect_error(load_from_tablo(c(base, statement, "postsim (end);"),
+                                     "a", engine, input),
+                     sprintf("PostSim (FORMULA|READ).*%s.*declared in PostSim", field))
+      }
+    }
+    for (statement in c("formula report = stock * x;",
+                        'read report from file reports header "STOK";')) {
+      model = solve_from_tablo(c(base, statement, "postsim (end);"),
+                               "a", c("a[]" = 1), engine, input)
+      expect_equal(model$data$report, if (startsWith(statement, "formula")) 4 else 99)
+      expect_equal(model$data$stock, 2)
+      expect_equal(model$solution, c("x[]" = 2))
+      suppressMessages(model$solveModel(iter = 1L, steps = 1L, engine = engine,
+                                         postsim = FALSE))
+      expect_equal(model$solution, c("x[]" = 2))
+    }
+  }
+})
+
+test_that("updated coefficients cannot be assigned by an always formula", {
+  base = c(
+    "coefficient stock;", "formula (initial) stock = 2;",
+    "variable (change) a;", "variable (change) x;", "equation outcome x = stock * a;"
+  )
+  for (engine in c("sparse", "legacy")) {
+    for (statements in list(c("formula (always) stock = 2;", "update (change) stock = a;"),
+                            c("update (change) stock = a;", "formula stock = 2;"))) {
+      expect_error(load_from_tablo(c(base, statements), "a", engine),
+                   "FORMULA\\(ALWAYS\\).*updated coefficient stock")
+    }
+    model = solve_from_tablo(c(base, "update (change) stock = a;"),
+                             "a", c("a[]" = 4), engine, steps = 2L)
+    expect_equal(model$data$stock, 6)
+    expect_equal(model$solution, c("x[]" = 12))
+  }
+})
+
+test_that("formula assignments honor parameter and integer coefficients", {
+  parameters = c(
+    "coefficient stock;", "formula (initial) stock = 2;", "update (change) stock = a;",
+    "coefficient (parameter) weight;", "variable (change) a;", "variable (change) x;",
+    "equation outcome x = weight * a;"
+  )
+  integers = c(
+    "set reg (north,south);", "coefficient (integer)(all,r,reg) count(r);",
+    "coefficient fraction;", 'read fraction from file basedata header "FRAC";',
+    "formula (initial)(all,r,reg) count(r) = fraction;",
+    "variable (change) a;", "variable (change) x;",
+    'equation outcome x = count("north") * a;'
+  )
+  for (engine in c("sparse", "legacy")) {
+    expect_error(
+      load_from_tablo(c(parameters, "formula (always) weight = stock;"), "a", engine),
+      "FORMULA\\(ALWAYS\\).*PARAMETER coefficient weight"
+    )
+    model = solve_from_tablo(c(parameters, "formula (initial) weight = stock;"),
+                             "a", c("a[]" = 4), engine, steps = 2L)
+    expect_equal(model$data$weight, 2)
+    expect_equal(model$solution, c("x[]" = 8))
+    expect_error(load_from_tablo(integers, "a", engine,
+                                 list(basedata = list(frac = 2.5))),
+                 "FORMULA.*INTEGER coefficient count.*integer values")
+    model = solve_from_tablo(integers, "a", c("a[]" = 1), engine,
+                             list(basedata = list(frac = 2)))
+    expect_equal(as.numeric(model$data$count), c(2, 2))
+    expect_equal(model$solution, c("x[]" = 2))
+  }
+})
+
+test_that("real coefficient READ rejects character header values before solving", {
+  lines = c(
+    "coefficient (ge 0) stock;", 'read stock from file basedata header "STOK";',
+    "variable (change) a;", "variable (change) x;", "equation outcome x = stock * a;"
+  )
+  for (engine in c("sparse", "legacy")) {
+    for (vectorized in if (engine == "sparse") c(TRUE, FALSE) else FALSE) {
+      withr::local_options(list(GEModelR.sparse.vectorized = vectorized))
+      expect_error(
+        load_from_tablo(lines, "a", engine, list(basedata = list(stok = "-2"))),
+        'READ stock from file basedata header "stok" requires numeric values'
+      )
+      expect_warning({
+        model = solve_from_tablo(lines, "a", c("a[]" = 1), engine,
+                                 list(basedata = list(stok = -2)))
+      }, "stock is out of range after initialization")
+      expect_equal(model$solution, c("x[]" = -2))
+    }
+  }
 })
