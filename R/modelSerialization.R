@@ -902,25 +902,14 @@
   reconstructed_numeric_fields = if (
     .serialization_has_accepted_levels(payload, available_variables)
   ) {
-    fields = available_variables
-    post_simulation_retained = isTRUE(
-      payload[["diagnostics"]][["post_simulation_retained"]]
-    )
-    if (identical(payload[["engine"]], "legacy") ||
-        post_simulation_retained) {
-      fields = c(fields, reconstructed_update_fields)
-    } else {
-      numeric_update_fields = reconstructed_update_fields[vapply(
-        reconstructed_update_fields,
-        function(field) {
-          field %in% names(payload[["levels"]]) &&
-            is.double(payload[["levels"]][[field]])
-        },
-        logical(1)
-      )]
-      fields = c(fields, numeric_update_fields)
-    }
-    unique(fields)
+    # A formula target can keep integer storage after solving. Mapping
+    # storage follows the reconstructed declaration and assignments.
+    numeric_updates = Filter(function(update) {
+      is.null(update$mapping) && is.double(payload$levels[[update$target$name]])
+    }, reconstructed_updates)
+    unique(c(available_variables, vapply(numeric_updates, function(update) {
+      update$target$name
+    }, "")))
   } else character()
   rebuilt_levels = .serialization_promote_reconstructed_fields(
     rebuilt_levels, reconstructed_numeric_fields
@@ -937,17 +926,6 @@
         "levels fields do not match the reconstructed model"
       )
     }
-    updates = c(
-      restored$sparseSpec$simulation_updates,
-      restored$sparseSpec$formula_initialization_updates
-    )
-    update_fields = if (length(updates)) {
-      vapply(
-        updates,
-        function(update) as.character(update$target$name)[1L],
-        character(1)
-      )
-    } else character()
     dimension_dropping_fields = unique(c(
       available_variables, reconstructed_update_fields
     ))

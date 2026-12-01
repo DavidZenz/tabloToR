@@ -1861,7 +1861,7 @@ test_that("a set cannot be redeclared after levels have been aligned to it", {
   }
 })
 
-test_that("BY_ELEMENTS transfers member identities rather than mapping ordinals", {
+test_that("BY_ELEMENTS transfers and restores member identities", {
   lines = c(
     "set parent (one,two,three);", "set child (two,three);", "subset child is subset of parent;",
     "set origin (only);","coefficient (all,k,parent) weight(k);",
@@ -1873,9 +1873,50 @@ test_that("BY_ELEMENTS transfers member identities rather than mapping ordinals"
     'equation test x = weight(child_map("only")) * a;'
   )
   input = list(hdr = list(wght = c(3, 5, 11)))
+  checkpoint = tempfile(fileext = ".rds")
+  invalid = tempfile(fileext = ".rds")
+  on.exit(unlink(c(checkpoint, invalid)))
   for (engine in c("sparse", "legacy")) {
-    model = solve_from_tablo(lines, "a", c("a[]" = 1), engine, input)
-    expect_equal(model$solution, c("x[]" = 5))
-    expect_equal(as.numeric(model$data$child_map), 1)
+    for (vectorized in if (engine == "sparse") c(TRUE, FALSE) else FALSE) {
+      withr::local_options(list(GEModelR.sparse.vectorized = vectorized))
+      model = solve_from_tablo(lines, "a", c("a[]" = 1), engine, input)
+      expect_equal(model$solution, c("x[]" = 5))
+      expect_equal(as.numeric(model$data$child_map), 1)
+      model$saveState(checkpoint)
+      restored = GEModel$new()
+      restored$loadState(checkpoint)
+      expect_identical(restored$data$child_map, model$data$child_map)
+      restored$setShocks(c("a[]" = 2))
+      suppressMessages(restored$solveModel(iter = 1L, steps = 1L, engine = engine))
+      expect_equal(restored$solution, c("x[]" = 10))
+
+      payload = readRDS(checkpoint)
+      storage.mode(payload$levels$child_map) =
+        if (is.integer(payload$levels$child_map)) "double" else "integer"
+      saveRDS(payload, invalid)
+      expect_error(restored$loadState(invalid),
+                   "levels\\$child_map type does not match")
+    }
+  }
+})
+
+test_that("checkpoints restore ordinary formula targets with integer input", {
+  lines = c(
+    "coefficient count;", 'read count from file hdr header "CNT0";',
+    "coefficient (integer) total;", "formula (initial) total = count;",
+    "variable (change) a;", "variable (change) x;", "equation test x = total * a;"
+  )
+  checkpoint = tempfile(fileext = ".rds")
+  on.exit(unlink(checkpoint))
+  for (engine in c("sparse", "legacy")) {
+    for (value in list(3L, 3)) {
+      model = solve_from_tablo(lines, "a", c("a[]" = 2), engine,
+                               list(hdr = list(cnt0 = value)))
+      model$saveState(checkpoint)
+      restored = GEModel$new()
+      restored$loadState(checkpoint)
+      expect_identical(restored$data$total, model$data$total)
+      expect_identical(restored$solution, c("x[]" = 6))
+    }
   }
 })
