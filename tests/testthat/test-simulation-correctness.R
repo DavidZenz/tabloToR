@@ -1411,6 +1411,18 @@ test_that("a quoted coefficient index can match a linear variable name", {
   }
 })
 
+test_that("a fixed quoted index selects the correct linear variable element", {
+  lines = c(
+    "set zone (west,east);",
+    "variable (change)(all,k,zone) a(k);", "variable (change) x;",
+    'equation test x = 2 * a("east");'
+  )
+  for (engine in c("sparse", "legacy")) {
+    model = solve_from_tablo(lines, "a", c('a["east"]' = 3, 'a["west"]' = 5), engine)
+    expect_equal(model$solution, c("x[]" = 6))
+  }
+})
+
 test_that("formula assignments honor parameter and integer coefficients", {
   parameters = c(
     "coefficient stock;", "formula (initial) stock = 2;", "update (change) stock = a;",
