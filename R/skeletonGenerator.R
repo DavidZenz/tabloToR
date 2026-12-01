@@ -6,11 +6,13 @@
   parts = regmatches(command, regexec(pattern, command))[[1L]]
   if (!length(parts)) return(NULL)
   list(name = parts[[2L]], from = parts[[3L]], to = parts[[4L]],
-       onto = "onto" %in% .tablo_qualifiers(statement))
+       onto = "onto" %in% .tablo_qualifiers(statement),
+       postsim = isTRUE(statement$postsim))
 }
 
 .tablo_mark_mappings = function(statements) {
   mappings = list()
+  used = character()
   for (id in seq_along(statements)) {
     statement = statements[[id]]
     if (statement$class == "mapping") {
@@ -23,6 +25,7 @@
       if (statement$class %in% c("formula", "read", "update")) {
         target_pattern = "^([a-z][a-z0-9_.]*).*"
         target = sub(target_pattern, "\\1", expression)
+        statements[[id]]$mapping_write_after_use = target %in% used
         statements[[id]]["mapping"] = list(mappings[[target]])
         expression = sub("^[a-z][a-z0-9_.]*", "", expression)
       }
@@ -32,6 +35,12 @@
         "(?<![a-z0-9_.])[a-z][a-z0-9_.]*(?=\\s*(?:\\(|\\[))", text, perl = TRUE
       ))[[1L]]
       statements[[id]]$mapping_dependencies = mappings[intersect(names(mappings), calls)]
+      if (statement$class %in% c("formula", "assertion", "set")) {
+        scope = isTRUE(statement$postsim)
+        current_scope = Filter(function(mapping) mapping$postsim == scope,
+                               statements[[id]]$mapping_dependencies)
+        used = union(used, names(current_scope))
+      }
     }
   }
   statements

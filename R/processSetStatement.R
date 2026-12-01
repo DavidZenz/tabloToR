@@ -55,7 +55,8 @@ processSetStatement = function(s) {
     domain = sparse_parse_qualifier(conditional[[3L]])
     label = as.name(domain$index)
     set = as.name(domain$set)
-    predicate = correctFormula(domain$predicate, preserve_assignment = FALSE)
+    predicate = correctFormula(domain$predicate, preserve_assignment = FALSE,
+                               mappings = s$mapping_dependencies)
     predicate = sumToMap(predicate, setNames(list(set), domain$index))
     predicate = call(".tablo_condition", predicate, paste("Set", name))
     select = as.call(list(as.name("function"), as.pairlist(setNames(

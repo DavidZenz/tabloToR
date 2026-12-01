@@ -23,7 +23,7 @@
 }
 
 processFormulaStatement = function(s, previous_levels = NULL){
-  frm = correctFormula(s$parsed$equation)
+  frm = .tablo_statement_formula(s)
   frm[[3L]] = .tablo_with_division(frm[[3L]], s$division)
   if (!is.null(previous_levels)) {
     ref = sparse_parse_ref(frm[[2L]])
@@ -49,7 +49,7 @@ processFormulaStatement = function(s, previous_levels = NULL){
       q = qualifiers[[l]]
       if (length(q) == 4) {
         condition[[length(condition) + 1]] = deparse1(.tablo_with_division(correctFormula(
-          deparse1(q[[4]]), preserve_assignment = FALSE
+          deparse1(q[[4]]), preserve_assignment = FALSE, mappings = s$mapping_dependencies
         ), s$division))
       }
     }

@@ -1788,7 +1788,7 @@ test_that("mappings are complete and onto before a report uses them", {
     partial = c("mapping route from origin to destination;", 'formula route("one") = 1;')
     finish = 'formula route("two") = 2;'
     expect_error(
-      solve_from_tablo(c(lines, partial, used, finish, "postsim (end);"),
+      solve_from_tablo(c(lines, partial, used, "postsim (end);"),
                        "a", c("a[]" = 1), engine, input),
       "MAPPING route is incomplete"
     )
@@ -1809,5 +1809,32 @@ test_that("mappings are complete and onto before a report uses them", {
       "a", c("a[]" = 1), engine, input
     )
     expect_equal(unname(valid$data$report), 5)
+  }
+})
+
+test_that("mapping indices carry destination labels across subset and nested references", {
+  lines = c(
+    "set parent (one,two,three);", "set destination (two,three);",
+    "subset destination is subset of parent;", "set origin (only);", "set outer (item);",
+    "coefficient (all,k,parent) weight(k);", 'read weight from file hdr header "WGHT";',
+    "mapping route from origin to destination;", 'formula route("only") = 2;',
+    "mapping first from outer to origin;", 'formula first("item") = 1;',
+    "variable (change) a;", "variable (change) x;"
+  )
+  input = list(hdr = list(wght = c(3, 5, 11)))
+  for (engine in c("sparse", "legacy")) {
+    for (vectorized in if (engine == "sparse") c(TRUE, FALSE) else FALSE) {
+      withr::local_options(list(GEModelR.sparse.vectorized = vectorized))
+      for (index in c('route("only")', 'route(first("item"))')) {
+        equation = sprintf("equation test x = weight(%s) * a;", index)
+        model = solve_from_tablo(c(lines, equation), "a", c("a[]" = 1), engine, input)
+        expect_equal(model$solution, c("x[]" = 11))
+      }
+    }
+    invalid = c(lines, "coefficient report;",
+                'formula (initial) report = weight(route("only"));',
+                'formula route("only") = 1;', "equation test x = report * a;")
+    expect_error(load_from_tablo(invalid, "a", engine, input),
+                 "MAPPING route cannot be assigned after use")
   }
 })

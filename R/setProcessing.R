@@ -41,7 +41,7 @@ removeFunctions = function(exp) {
   expr
 }
 
-correctFormula = function(formulaText, preserve_assignment = TRUE) {
+correctFormula = function(formulaText, preserve_assignment = TRUE, mappings = NULL) {
   text = normalizeTabloExpression(if (is.character(formulaText)) {
     formulaText
   } else {
@@ -67,7 +67,37 @@ correctFormula = function(formulaText, preserve_assignment = TRUE) {
     )
   }
   expr = normalizeIfCalls(.normalize_tablo_filtered_sums(.tablo_parse_expression(text)))
-  functionToData(expr)
+  expr = functionToData(expr)
+  if (length(mappings)) expr = .tablo_mapping_indices(expr, mappings)
+  expr
+}
+
+.tablo_mapping_indices = function(expr, mappings) {
+  if (!is.call(expr)) return(expr)
+  bracket = identical(expr[[1L]], as.name("["))
+  arguments = if (bracket) seq_along(expr)[-c(1L, 2L)] else seq_along(expr)[-1L]
+  for (i in arguments) {
+    if (identical(expr[[i]], quote(expr = ))) next
+    value = .tablo_mapping_indices(expr[[i]], mappings)
+    if (bracket && is.call(value) && identical(value[[1L]], as.name("[")) &&
+        is.name(value[[2L]])) {
+      mapping = mappings[[as.character(value[[2L]])]]
+      if (!is.null(mapping)) {
+        value = call(".tablo_mapping_member", value, as.name(mapping$to))
+      }
+    }
+    expr[i] = list(value)
+  }
+  expr
+}
+
+.tablo_mapping_member = function(ordinal, destination) {
+  as.character(destination)[ordinal]
+}
+
+.tablo_statement_formula = function(statement, preserve_assignment = TRUE) {
+  correctFormula(statement$parsed$equation, preserve_assignment = preserve_assignment,
+                 mappings = statement$mapping_dependencies)
 }
 
 .tablo_sum_filter = function(domain) {
@@ -124,7 +154,8 @@ functionToData = function(exp) {
                 '^',
                 'ifelse',
                 'isin',
-                'setpos')
+                'setpos',
+                '.tablo_mapping_member')
   if (!is.call(exp) || length(exp) == 1L) return(exp)
   if (!(as.character(exp[[1L]]) %in% dataNames)) {
     exp = as.call(c(list(as.name("[")), as.list(exp)))

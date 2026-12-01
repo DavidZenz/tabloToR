@@ -1603,7 +1603,7 @@ sparse_vectorized_expr_supported = function(expr) {
   supported = c(
     "[", "(", "sum", "setpos", "isin", "ifelse", "!", "+", "-", "*", "/", "^",
     "==", "!=", "<", ">", "<=", ">=", "&", "|",
-    "exp", "loge", "log", "sqrt", "abs", ".tablo_divide"
+    "exp", "loge", "log", "sqrt", "abs", ".tablo_divide", ".tablo_mapping_member"
   )
   if (!(op %in% supported) &&
       (!grepl("^[A-Za-z][A-Za-z0-9_.]*$", op) || length(expr) < 2L)) {
@@ -1750,6 +1750,7 @@ sparse_eval_expr_vectorized = function(expr, state, bindings, index, n = NULL) {
   op = tolower(as.character(expr[[1]]))
   if (!(op %in% c(
     "[", "(", "sum", "setpos", "isin", "ifelse", "!", ".tablo_divide",
+    ".tablo_mapping_member",
     "+", "-", "*", "/", "^", "==", "!=", "<", ">",
     "<=", ">=", "&", "|", "exp", "loge", "log", "sqrt", "abs"
   )) && !is.null(sparse_state_data(state)[[op]])) {
@@ -1902,6 +1903,12 @@ sparse_eval_expr_vectorized = function(expr, state, bindings, index, n = NULL) {
       sparse_eval_expr_vectorized(expr[[3L]], state, bindings, index, n),
       if (!is.null(expr[[4L]])) sparse_eval_expr(expr[[4L]], state, bindings, index),
       if (!is.null(expr[[5L]])) sparse_eval_expr(expr[[5L]], state, bindings, index)
+    ))
+  }
+  if (op == ".tablo_mapping_member") {
+    return(.tablo_mapping_member(
+      sparse_eval_expr_vectorized(expr[[2L]], state, bindings, index, n),
+      sparse_state_data(state)[[as.character(expr[[3L]])]]
     ))
   }
 

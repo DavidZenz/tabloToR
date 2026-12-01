@@ -72,7 +72,7 @@ generateEquationCoefficients = function(equationStatements) {
   toRet = list()
   for (s in equationStatements) {
     # Get the formula for each variable
-    frm = correctFormula(s$parsed$equation)
+    frm = .tablo_statement_formula(s)
 
     variables = unlistVarCoef(getVarCoef(frm))
 

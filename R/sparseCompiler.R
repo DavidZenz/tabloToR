@@ -43,12 +43,16 @@ normalizeTabloExpression = function(text) {
   parsed
 }
 
-sparse_parse_qualifier = function(element) {
+sparse_parse_qualifier = function(element, mappings = NULL) {
   parsed = .tablo_parse_all(element)
+  predicate = if (length(parsed) >= 4L) parsed[[4L]] else NULL
+  if (!is.null(predicate) && length(mappings)) {
+    predicate = correctFormula(predicate, preserve_assignment = FALSE, mappings = mappings)
+  }
   list(
     index = as.character(parsed[[2]]),
     set = tolower(as.character(parsed[[3]])),
-    predicate = if (length(parsed) >= 4) parsed[[4]] else NULL
+    predicate = predicate
   )
 }
 
@@ -349,16 +353,19 @@ sparse_terms_from_expr = function(expr,
     class = "assertion",
     label = statement$comment,
     postsim = isTRUE(statement$postsim),
-    expression = correctFormula(statement$parsed$equation,
-                                preserve_assignment = FALSE),
+    expression = .tablo_statement_formula(statement, preserve_assignment = FALSE),
     domains = lapply(elements[grepl("^\\(\\s*all\\s*,", elements)],
-                     sparse_parse_qualifier),
+                     sparse_parse_qualifier, mappings = statement$mapping_dependencies),
     initial = any(grepl("^\\(\\s*initial\\s*\\)$", elements))
   )
 }
 
 sparse_compile_spec = function(statements) {
   for (statement in statements) {
+    if (isTRUE(statement$mapping_write_after_use)) {
+      stop(sprintf("TABLO MAPPING %s cannot be assigned after use",
+                   statement$mapping$name), call. = FALSE)
+    }
     if (isTRUE(statement$postsim) &&
         statement$class %in% c("variable", "equation", "update", "formula_default")) {
       stop(sprintf("TABLO %s is not allowed in PostSim",
@@ -450,7 +457,7 @@ sparse_compile_spec = function(statements) {
       sparse_parse_qualifier
     )
     formula = tryCatch(
-      correctFormula(s$parsed$equation),
+      .tablo_statement_formula(s),
       error = function(e) {
         compile_errors <<- c(
           compile_errors,
@@ -502,7 +509,7 @@ sparse_compile_spec = function(statements) {
   for (statement_id in update_ids) {
     s = statements[[statement_id]]
     is_initial = s$class == "formula" && .tablo_formula_is_initial(s)
-    formula = tryCatch(correctFormula(s$parsed$equation),
+    formula = tryCatch(.tablo_statement_formula(s),
                        error = function(e) NULL)
     if (is.null(formula) || length(formula) < 3L) next
     target = tryCatch(sparse_parse_ref(formula[[2]]),
@@ -534,7 +541,7 @@ sparse_compile_spec = function(statements) {
     update_domains = lapply(
       s$parsed$elements[grepl("^\\s*\\(all,", s$parsed$elements,
                               ignore.case = TRUE)],
-      sparse_parse_qualifier
+      sparse_parse_qualifier, mappings = s$mapping_dependencies
     )
     update_domains = sparse_order_domains(update_domains, target$indices)
     if (s$class == "formula") {
@@ -1115,6 +1122,7 @@ sparse_eval_expr = function(expr, state, bindings, index) {
   op = as.character(expr[[1]])
   builtin_ops = c(
     "[", "(", "setpos", "sum", "isin", "ifelse", "!", ".tablo_divide",
+    ".tablo_mapping_member",
     "+", "-", "*", "/", "^", "==", "!=", "<", ">",
     "<=", ">=", "&", "|", "exp", "loge", "log", "sqrt", "abs"
   )
@@ -1200,6 +1208,12 @@ sparse_eval_expr = function(expr, state, bindings, index) {
       sparse_eval_expr(expr[[3L]], state, bindings, index),
       if (!is.null(expr[[4L]])) sparse_eval_expr(expr[[4L]], state, bindings, index),
       if (!is.null(expr[[5L]])) sparse_eval_expr(expr[[5L]], state, bindings, index)
+    ))
+  }
+  if (op == ".tablo_mapping_member") {
+    return(.tablo_mapping_member(
+      sparse_eval_expr(expr[[2L]], state, bindings, index),
+      sparse_state_data(state)[[as.character(expr[[3L]])]]
     ))
   }
 
