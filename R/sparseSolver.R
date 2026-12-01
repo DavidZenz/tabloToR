@@ -701,7 +701,7 @@ sparse_make_state = function(data) {
 .sparse_run_postsim = function(state, index, spec, check_assertions = TRUE) {
   for (action in spec$post_actions) {
     if (action$class == "assertion" && !check_assertions) next
-    if (action$class %in% c("set", "coefficient", "read")) {
+    if (action$class %in% c("set", "coefficient", "mapping", "read")) {
       bindings = list2env(sparse_state_data(state),
                           parent = environment(.sparse_run_postsim))
       state$data[[action$field]] = eval(action$expression, bindings)

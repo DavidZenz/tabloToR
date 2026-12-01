@@ -1392,9 +1392,11 @@ test_that("PostSim formulas can assign a mapping declared in PostSim", {
     "mapping route from src to dst;", "formula (all,i,src) route(i) = $pos(i);",
     "postsim (end);"
   )
-  model = solve_from_tablo(lines, "a", c("a[]" = 1))
-  expect_equal(as.numeric(model$data$route), c(1, 2))
-  expect_equal(model$solution, c("x[]" = 1))
+  for (engine in c("sparse", "legacy")) {
+    model = solve_from_tablo(lines, "a", c("a[]" = 1), engine)
+    expect_equal(as.numeric(model$data$route), c(1, 2))
+    expect_equal(model$solution, c("x[]" = 1))
+  }
 })
 
 test_that("a quoted coefficient index can match a linear variable name", {

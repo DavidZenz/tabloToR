@@ -653,26 +653,19 @@ sparse_compile_spec = function(statements) {
   post_structure = Filter(Negate(is.null), post_structure)
   post_declarations = Filter(function(action) action$class != "read",
                              post_structure)
-  mapping_pattern = "^([a-z][a-z0-9_.]*)\\s+from\\s+.*$"
-  mapping_declarations = Filter(function(statement) {
-    statement$class == "mapping" && grepl(mapping_pattern, statement$parsed$equation)
-  }, statements)
-  mappings = vapply(mapping_declarations, function(statement) {
-    sub(mapping_pattern, "\\1", statement$parsed$equation)
-  }, "")
-  in_postsim = vapply(mapping_declarations, function(statement) isTRUE(statement$postsim), FALSE)
-  post_mappings = mappings[in_postsim]
+  ordinary_mappings = unlist(lapply(statements, function(statement) {
+    if (!isTRUE(statement$postsim)) .tablo_parse_mapping(statement)$name
+  }), use.names = FALSE)
   post_sets = vapply(Filter(function(action) action$class == "set",
                             post_declarations), function(action) action$field, "")
-  post_fields = union(vapply(post_declarations, function(action) action$field, ""),
-                      post_mappings)
-  collisions = intersect(post_fields, c(names(equation_ranks), mappings[!in_postsim]))
+  post_fields = unique(vapply(post_declarations, function(action) action$field, ""))
+  collisions = intersect(post_fields, c(names(equation_ranks), ordinary_mappings))
   if (length(collisions)) {
     stop(sprintf("TABLO PostSim declaration cannot reuse ordinary field %s",
                  collisions[[1L]]), call. = FALSE)
   }
-  post_coefficients = vapply(
-    Filter(function(action) action$class == "coefficient", post_declarations),
+  post_targets = vapply(
+    Filter(function(action) action$class %in% c("coefficient", "mapping"), post_declarations),
     function(action) action$field, ""
   )
   post_actions = c(
@@ -686,7 +679,7 @@ sparse_compile_spec = function(statements) {
   post_actions = lapply(post_actions, function(action) {
     if (action$class %in% c("formula", "read")) {
       target = if (action$class == "formula") action$target$name else action$field
-      if (!target %in% c(post_coefficients, post_mappings)) {
+      if (!target %in% post_targets) {
         stop(sprintf("TABLO PostSim %s target %s must be a coefficient or mapping declared in PostSim",
                      toupper(action$class), target), call. = FALSE)
       }
