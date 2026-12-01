@@ -1,11 +1,15 @@
 .parse_header_read = function(statement) {
   pattern = paste0(
-    '^([a-z][a-z0-9_.]*)(\\s*\\((?:[^"()]|"[^"]*")*\\))?\\s+from\\s+file\\s+',
-    "([a-z][a-z0-9_.]*)\\s+header\\s+\"([^\"]+)\""
+    "^([a-z][a-z0-9_.]*)(\\s*\\([^()]*\\))?\\s+from\\s+file\\s+",
+    "([a-z][a-z0-9_.]*)\\s+header\\b"
   )
   command = trimws(statement$parsed$equation)
-  parts = regmatches(command, regexec(pattern, command, perl = TRUE))[[1L]]
+  match = regexec(pattern, .tablo_mask_literals(command), perl = TRUE)
+  parts = regmatches(command, match)[[1L]]
   if (!length(parts)) return(NULL)
+  suffix = substring(command, nchar(parts[[1L]]) + 1L)
+  header = regmatches(suffix, regexec('^\\s+"([^"]+)"', suffix))[[1L]]
+  if (!length(header)) return(NULL)
   qualifiers = trimws(unlist(statement$parsed$elements, use.names = FALSE))
   optional = grepl("^\\(\\s*ifheaderexists\\s*\\)$", qualifiers)
   domains = lapply(qualifiers[!optional], sparse_parse_qualifier)
@@ -13,7 +17,7 @@
     as.list(str2lang(paste0(parts[[2L]], parts[[3L]])))[-1L]
   } else list()
   list(optional = any(optional), target = parts[[2L]], file = parts[[4L]],
-       header = parts[[5L]], indices = indices, domains = domains,
+       header = header[[2L]], indices = indices, domains = domains,
        integer = isTRUE(statement$integer_coefficient))
 }
 

@@ -1310,23 +1310,26 @@ test_that("sparse compact output refreshes ordinary formula dependencies", {
 })
 
 test_that("required partial reads preserve closing delimiters inside labels", {
-  lines = c(
+  base = c(
     'set reg read elements from file basedata header "REGS";',
     "coefficient (all,r,reg) stock(r);",
     "formula (initial)(all,r,reg) stock(r) = 2;",
-    'read stock("a)b") from file basedata header "STOK";',
     "variable (change) a;", "variable (change) x;",
     'equation outcome x = stock("a)b") * a;'
   )
   input = list(basedata = list(regs = c("plain", "a)b"), stok = 7))
   for (engine in c("sparse", "legacy")) {
-    model = solve_from_tablo(lines, "a", c("a[]" = 1), engine, input)
-    expect_equal(as.numeric(model$data$stock), c(2, 7))
-    expect_equal(model$solution, c("x[]" = 7))
-    expect_error(
-      load_from_tablo(lines, "a", engine, list(basedata = input$basedata["regs"])),
-      'READ stock from file basedata header "stok" is missing'
-    )
+    for (label in c('"a)b"', "'a)b'")) {
+      lines = append(base, sprintf('read stock(%s) from file basedata header "STOK";',
+                                   label), after = 3L)
+      model = solve_from_tablo(lines, "a", c("a[]" = 1), engine, input)
+      expect_equal(as.numeric(model$data$stock), c(2, 7))
+      expect_equal(model$solution, c("x[]" = 7))
+      expect_error(
+        load_from_tablo(lines, "a", engine, list(basedata = input$basedata["regs"])),
+        'READ stock from file basedata header "stok" is missing'
+      )
+    }
   }
 })
 
@@ -1378,6 +1381,33 @@ test_that("updated coefficients cannot be assigned by an always formula", {
                              "a", c("a[]" = 4), engine, steps = 2L)
     expect_equal(model$data$stock, 6)
     expect_equal(model$solution, c("x[]" = 12))
+  }
+})
+
+test_that("PostSim formulas can assign a mapping declared in PostSim", {
+  lines = c(
+    "variable (change) a;", "variable (change) x;", "equation outcome x = a;",
+    "postsim (begin);",
+    "set src (one,two);", "set dst (first,second);",
+    "mapping route from src to dst;", "formula (all,i,src) route(i) = $pos(i);",
+    "postsim (end);"
+  )
+  model = solve_from_tablo(lines, "a", c("a[]" = 1))
+  expect_equal(as.numeric(model$data$route), c(1, 2))
+  expect_equal(model$solution, c("x[]" = 1))
+})
+
+test_that("a quoted coefficient index can match a linear variable name", {
+  lines = c(
+    "set zone (a,b);", "coefficient (all,i,zone) weight(i);",
+    'read weight from file hdr header "WGHT";',
+    "variable (change) a;", "variable (change) x;",
+    'equation test x = (weight("a") - weight("b")) * a;'
+  )
+  for (engine in c("sparse", "legacy")) {
+    model = solve_from_tablo(lines, "a", c("a[]" = 2), engine,
+                             list(hdr = list(wght = c(5, 2))))
+    expect_equal(model$solution, c("x[]" = 6))
   }
 })
 
