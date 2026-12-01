@@ -1486,6 +1486,26 @@ test_that("coefficient and set reads reject ambiguous header names", {
   }
 })
 
+test_that("set labels read from in-memory data match TABLO case", {
+  lines = c(
+    'set reg read elements from file hdr header "REGS";',
+    "coefficient (all,r,reg) weight(r);",
+    "formula (initial)(all,r,reg) weight(r) = 2;",
+    'read weight("North") from file hdr header "WGHT";',
+    "variable (change)(all,r,reg) a(r);",
+    "variable (change)(all,r,reg) x(r);",
+    "equation test (all,r,reg) x(r) = weight(r) * a(r);"
+  )
+  input = list(hdr = list(regs = c("North", "SOUTH"), wght = 7))
+  for (engine in c("sparse", "legacy")) {
+    model = solve_from_tablo(lines, "a", c('a["north"]' = 3, 'a["south"]' = 2),
+                             engine, input)
+    expected = c('x["north"]' = 21, 'x["south"]' = 4)
+    expect_equal(model$solution[names(expected)], expected)
+    expect_equal(as.numeric(model$data$weight), c(7, 2))
+  }
+})
+
 test_that("compact output accepts axes used only by selected coefficients", {
   lines = c(
     "set reg (north,south);", "coefficient (all,r,reg) weight(r);",

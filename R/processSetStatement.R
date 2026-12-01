@@ -4,7 +4,8 @@
     stop(sprintf('SET %s from file %s header "%s" is missing',
                  set, file, header), call. = FALSE)
   }
-  .tablo_unique_set_members(values, set)
+  labels = tolower(as.character(values))
+  .tablo_unique_set_members(labels, set)
 }
 
 .tablo_unique_set_members = function(values, set) {
