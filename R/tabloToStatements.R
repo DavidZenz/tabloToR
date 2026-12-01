@@ -273,7 +273,7 @@ tabloToStatements = function(tablo){
   },cleanLines)
 
   .tablo_mark_step_reloads(
-    .mark_optional_read_defaults(.tablo_mark_division(cleanLinesParsed))
+    .mark_optional_read_defaults(.tablo_mark_mappings(.tablo_mark_division(cleanLinesParsed)))
   )
 
 }

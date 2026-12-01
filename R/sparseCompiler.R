@@ -514,6 +514,9 @@ sparse_compile_spec = function(statements) {
     }
     rhs = formula[[3]]
     if (s$class == "update") {
+      if (!is.null(s$mapping)) {
+        stop(sprintf("TABLO UPDATE cannot assign mapping %s", target$name), call. = FALSE)
+      }
       locked = locked_coefficients[[target$name]]
       if (!is.null(locked)) {
         stop(sprintf("TABLO UPDATE cannot change %s coefficient %s", locked,
@@ -547,6 +550,7 @@ sparse_compile_spec = function(statements) {
       target = target,
       expression = rhs,
       initial = is_initial,
+      mapping = s$mapping,
       integer = isTRUE(s$integer_coefficient),
       postsim = isTRUE(s$postsim),
       read_default = isTRUE(s$read_default),

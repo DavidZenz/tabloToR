@@ -888,7 +888,7 @@ sparse_process_tablo = function(tabloPath) {
   skeleton_statements = Filter(function(statement) {
     if (isTRUE(statement$postsim)) return(FALSE)
     if (!is.null(statement$setup_formula)) return(TRUE)
-    (statement$class %in% c("set", "coefficient", "read") ||
+    (statement$class %in% c("set", "coefficient", "mapping", "read") ||
       (statement$class == "assertion" && !isTRUE(statement$postsim))) &&
       !grepl("^mapping\\s", statement$parsed$equation,
              ignore.case = TRUE)
@@ -2680,6 +2680,10 @@ sparse_apply_updates = function(state, index, spec, updates = NULL) {
           )
           if (is_update[[update_id]]) {
             value = .tablo_finite_update(value, update$target$name)
+          } else if (!is.null(update$mapping) && update$class == "formula") {
+            value = .tablo_mapping_values(
+              value, sparse_state_data(source)[[update$mapping$to]], update$mapping
+            )
           } else if (isTRUE(update$integer) && update$class == "formula") {
             value = .tablo_integer_formula(value, update$target$name)
           }
@@ -2759,6 +2763,10 @@ sparse_apply_update_vectorized = function(update, state, index,
   )
   if (identical(update$class, "update")) {
     value = .tablo_finite_update(value, update$target$name)
+  } else if (!is.null(update$mapping) && update$class == "formula") {
+    value = .tablo_mapping_values(
+      value, sparse_state_data(source)[[update$mapping$to]], update$mapping
+    )
   } else if (isTRUE(update$integer) && update$class == "formula") {
     value = .tablo_integer_formula(value, update$target$name)
   }

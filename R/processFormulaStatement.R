@@ -7,6 +7,7 @@
 }
 
 .tablo_formula_is_initial = function(statement) {
+  if (!is.null(statement$mapping)) return(TRUE)
   qualifiers = .tablo_qualifiers(statement)
   "initial" %in% qualifiers ||
     (!("always" %in% qualifiers) && isTRUE(statement$formula_initial_default))
@@ -30,6 +31,9 @@ processFormulaStatement = function(s, previous_levels = NULL){
     frm[[3L]] = if (length(ref$indices)) {
       as.call(c(list(as.name("["), previous), ref$indices))
     } else previous
+  } else if (!is.null(s$mapping)) {
+    frm[[3L]] = call(".tablo_mapping_values", frm[[3L]], as.name(s$mapping$to),
+                     s$mapping)
   } else if (isTRUE(s$integer_coefficient)) {
     ref = sparse_parse_ref(frm[[2L]])
     frm[[3L]] = call(".tablo_integer_formula", frm[[3L]], ref$name)

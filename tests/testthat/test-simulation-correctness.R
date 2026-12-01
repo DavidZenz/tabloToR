@@ -1652,3 +1652,50 @@ test_that("variable component order follows the declaration indices", {
     }
   }
 })
+
+test_that("ordinary mappings can be assigned and used during initialization", {
+  start = c("set origin (north,south);", "set destination (one,two);",
+            "mapping route from origin to destination;",
+            "coefficient (all,k,destination) weight(k);",
+            'read weight from file hdr header "WGHT";')
+  tail = c("variable (change) a;", "variable (change) x;",
+           'equation test x = (2 * weight(route("north")) + weight(route("south"))) * a;')
+  input = list(hdr = list(wght = c(3, 5), rout = c("one", "two")))
+  for (engine in c("sparse", "legacy")) {
+    assignments = c("formula (initial)(all,k,origin) route(k) = $pos(k);",
+                    'read (by_elements) route from file hdr header "ROUT";')
+    for (assignment in assignments) {
+      model = solve_from_tablo(c(start, assignment, tail), "a", c("a[]" = 2),
+                               engine, input)
+      expect_equal(model$solution, c("x[]" = 22))
+      expect_equal(as.numeric(model$data$route), c(1, 2))
+    }
+    bad = input
+    bad$hdr$rout = c("one", "unknown")
+    expect_error(load_from_tablo(c(start, assignments[[2L]], tail), "a", engine, bad),
+                 "MAPPING route assigns an invalid member of SET destination")
+  }
+})
+
+test_that("mapping targets require a member of their destination set", {
+  start = c(
+    "set destination (one,two);", "coefficient (all,k,destination) weight(k);",
+    'read weight from file hdr header "WGHT";',
+    "variable (change) a;", "variable (change) x;", "equation test x = a;",
+    "postsim (begin);", "set origin (only);", "mapping route from origin to destination;"
+  )
+  tail = c("coefficient report;", 'formula report = weight(route("only"));', "postsim (end);")
+  input = list(hdr = list(wght = c(3, 5)))
+  for (engine in c("sparse", "legacy")) {
+    for (value in c("1.5", "3", "0", '"unknown"')) {
+      lines = c(start, sprintf('formula route("only") = %s;', value), tail)
+      expect_error(solve_from_tablo(lines, "a", c("a[]" = 1), engine, input),
+                   "MAPPING route assigns an invalid member of SET destination")
+    }
+    for (value in c("2", '"two"')) {
+      lines = c(start, sprintf('formula route("only") = %s;', value), tail)
+      model = solve_from_tablo(lines, "a", c("a[]" = 1), engine, input)
+      expect_equal(unname(model$data$report), 5)
+    }
+  }
+})
