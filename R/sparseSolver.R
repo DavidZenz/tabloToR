@@ -2949,7 +2949,9 @@ sparse_validate_output_selectors = function(index, variables = NULL,
         "name each selector with its model dimension, for example list(reg = \"south\")"
       )
     }
-    available_dimensions = c(names(index$sets), post_sets)
+    coefficient_axes = unlist(unname(lapply(data[variables], dimnames)),
+                              recursive = FALSE)
+    available_dimensions = unique(c(names(index$sets), names(coefficient_axes), post_sets))
     unknown_dimensions = setdiff(dimension_names, available_dimensions)
     if (length(unknown_dimensions)) {
       sparse_output_selector_error(
@@ -2972,8 +2974,12 @@ sparse_validate_output_selectors = function(index, variables = NULL,
                   dimension)
         )
       }
-      if (!dimension %in% names(index$sets)) next
       available_labels = index$sets[[dimension]]$values
+      if (is.null(available_labels)) {
+        axes = coefficient_axes[names(coefficient_axes) == dimension]
+        if (!length(axes)) next
+        available_labels = unique(unlist(axes, use.names = FALSE))
+      }
       unknown_labels = setdiff(selector, available_labels)
       if (length(unknown_labels)) {
         sparse_output_selector_error(

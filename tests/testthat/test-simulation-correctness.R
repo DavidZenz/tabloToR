@@ -1463,3 +1463,48 @@ test_that("real coefficient READ rejects character header values before solving"
     }
   }
 })
+
+test_that("coefficient and set reads reject ambiguous header names", {
+  lines = c(
+    'set reg read elements from file basedata header "REGS";',
+    "coefficient (all,r,reg) stock(r);",
+    'read stock from file basedata header "STOK";',
+    "variable (change) a;", "variable (change) x;",
+    'equation outcome x = stock("north") * a;'
+  )
+  for (engine in c("sparse", "legacy")) {
+    for (stock in list(c(2, 7), c(7, 2))) {
+      input = list(basedata = list(regs = c("north", "south"),
+                                   stok = stock, stok = rev(stock)))
+      expect_error(load_from_tablo(lines, "a", engine, input),
+                   'file basedata has duplicate header "stok"')
+    }
+    duplicated_set = list(basedata = list(regs = c("north", "south"),
+                                          regs = c("south", "north"), stok = c(2, 7)))
+    expect_error(load_from_tablo(lines, "a", engine, duplicated_set),
+                 'file basedata has duplicate header "regs"')
+  }
+})
+
+test_that("compact output accepts axes used only by selected coefficients", {
+  lines = c(
+    "set reg (north,south);", "coefficient (all,r,reg) weight(r);",
+    'read weight from file basedata header "WGHT";',
+    "variable (change) a;", "variable (change) x;", "equation outcome x = a;"
+  )
+  input = list(basedata = list(wght = c(7, 11)))
+  for (postsim in c(TRUE, FALSE)) {
+    model = load_from_tablo(lines, "a", "sparse", input)
+    model$setShocks(c("a[]" = 1))
+    expect_error(model$solveModel(iter = 1, steps = 1, engine = "sparse",
+                                  postsim = postsim, output = "compact",
+                                  variables = "weight", dimensions = list(reg = "absent")),
+                 "dimension 'reg' has unknown label")
+    suppressMessages(model$solveModel(iter = 1, steps = 1, engine = "sparse",
+                                       postsim = postsim, output = "compact",
+                                       variables = "weight", dimensions = list(reg = "south")))
+    expect_identical(dimnames(model$compactOutput$weight), list(reg = "south"))
+    expect_equal(as.numeric(model$compactOutput$weight), 11)
+    expect_equal(unname(model$solution), 1)
+  }
+})

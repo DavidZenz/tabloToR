@@ -116,9 +116,17 @@
   values
 }
 
+.tablo_file_header = function(file, header, bindings) {
+  input = get0(file, envir = bindings, inherits = FALSE)
+  if (sum(names(input) == header, na.rm = TRUE) > 1L) {
+    stop(sprintf('TABLO file %s has duplicate header "%s"', file, header),
+         call. = FALSE)
+  }
+  input[[header]]
+}
+
 .tablo_read_coefficient = function(target, read, bindings, previous = NULL) {
-  input = get0(read$file, envir = bindings, inherits = FALSE)
-  values = input[[read$header]]
+  values = .tablo_file_header(read$file, read$header, bindings)
   if (read$optional && is.null(values)) return(target)
 
   selection = target

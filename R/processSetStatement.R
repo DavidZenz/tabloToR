@@ -1,5 +1,5 @@
 .tablo_read_set = function(set, file, header, bindings) {
-  values = get0(file, envir = bindings, inherits = FALSE)[[header]]
+  values = .tablo_file_header(file, header, bindings)
   if (is.null(values)) {
     stop(sprintf('SET %s from file %s header "%s" is missing',
                  set, file, header), call. = FALSE)
