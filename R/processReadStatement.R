@@ -13,7 +13,8 @@
     as.list(str2lang(paste0(parts[[2L]], parts[[3L]])))[-1L]
   } else list()
   list(optional = any(optional), target = parts[[2L]], file = parts[[4L]],
-       header = parts[[5L]], indices = indices, domains = domains)
+       header = parts[[5L]], indices = indices, domains = domains,
+       integer = isTRUE(statement$integer_coefficient))
 }
 
 .tablo_shared_axis_names = function(source, target) {
@@ -183,6 +184,11 @@
   if (is.null(previous)) {
     values = .tablo_header_values(selection, values, read$target,
                                  read$file, read$header)
+    if (isTRUE(read$integer) && (!is.numeric(values) ||
+        any(is.infinite(values) | values != trunc(values), na.rm = TRUE))) {
+      stop(sprintf('READ %s from file %s header "%s" requires integer values',
+                   read$target, read$file, read$header), call. = FALSE)
+    }
   } else if (length(positions)) {
     values = do.call("[", c(list(previous), positions, list(drop = FALSE)))
   } else {

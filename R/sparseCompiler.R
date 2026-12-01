@@ -66,10 +66,15 @@ sparse_parse_ref = function(expr) {
                paste(deparse(expr), collapse = " ")), call. = FALSE)
 }
 
-sparse_validate_equation_indices = function(expr, ranks, indices, equation) {
+sparse_validate_equation_refs = function(expr, ranks, indices, equation,
+                                         variables, in_guard = FALSE) {
   if (is.name(expr) && !as.character(expr) %in% indices ||
       is.call(expr) && identical(expr[[1L]], as.name("["))) {
     ref = sparse_parse_ref(expr)
+    if (in_guard && ref$name %in% variables) {
+      stop(sprintf("Equation %s: linear variable %s is forbidden in a guard",
+                   equation, ref$name), call. = FALSE)
+    }
     expected = ranks[[ref$name]]
     if (!is.null(expected) && length(ref$indices) != expected) {
       stop(sprintf("Equation %s: %s expects %s indices, got %s",
@@ -81,14 +86,15 @@ sparse_validate_equation_indices = function(expr, ranks, indices, equation) {
   op = as.character(expr[[1L]])
   if (op == "sum" && length(expr) == 4L) {
     next_indices = c(indices, as.character(expr[[2L]]))
-    return(sparse_validate_equation_indices(expr[[4L]], ranks, next_indices,
-                                            equation))
+    return(sparse_validate_equation_refs(expr[[4L]], ranks, next_indices,
+                                         equation, variables, in_guard))
   }
   args = switch(op, "[" = seq_along(expr)[-(1:2)],
                 "setpos" = 2L, "isin" = 2L, seq_along(expr)[-1L])
   for (i in args) {
     if (!identical(expr[[i]], quote(expr = ))) {
-      sparse_validate_equation_indices(expr[[i]], ranks, indices, equation)
+      sparse_validate_equation_refs(expr[[i]], ranks, indices, equation,
+                                    variables, in_guard || (op == "ifelse" && i == 2L))
     }
   }
   invisible(NULL)
@@ -409,11 +415,19 @@ sparse_compile_spec = function(statements) {
     variable$change
   }, logical(1))]
   equation_ranks = variable_ranks
+  coefficient_bounds = list()
+  locked_coefficients = list()
   for (s in Filter(function(s) s$class == "coefficient" && !isTRUE(s$postsim),
                    statements)) {
     ref = tryCatch(sparse_parse_ref(correctFormula(s$parsed$equation)),
                    error = function(e) NULL)
-    if (!is.null(ref)) equation_ranks[[ref$name]] = length(ref$indices)
+    if (is.null(ref)) next
+    equation_ranks[[ref$name]] = length(ref$indices)
+    qualifiers = .tablo_qualifiers(s)
+    bounds = .tablo_coefficient_bounds(qualifiers, ref$name)
+    if (length(bounds)) coefficient_bounds[[ref$name]] = bounds
+    locked = intersect(c("integer", "parameter"), qualifiers)
+    if (length(locked)) locked_coefficients[[ref$name]] = toupper(locked[[1L]])
   }
 
   equations = list()
@@ -435,11 +449,12 @@ sparse_compile_spec = function(statements) {
     )
     if (!is.null(formula) && length(formula) >= 3L) {
       indices = vapply(domains, function(domain) domain$index, "")
-      sparse_validate_equation_indices(formula, equation_ranks, indices,
-                                      s$parsed$equationName)
+      sparse_validate_equation_refs(formula, equation_ranks, indices,
+                                    s$parsed$equationName, variable_names)
       for (domain in domains) {
-        sparse_validate_equation_indices(domain$predicate, equation_ranks,
-                                         indices, s$parsed$equationName)
+        sparse_validate_equation_refs(domain$predicate, equation_ranks,
+                                      indices, s$parsed$equationName,
+                                      variable_names, in_guard = TRUE)
       }
       equation_ref = tryCatch(sparse_parse_ref(formula[[2]]),
                               error = function(e) NULL)
@@ -483,6 +498,11 @@ sparse_compile_spec = function(statements) {
     if (is.null(target)) next
     rhs = formula[[3]]
     if (s$class == "update") {
+      locked = locked_coefficients[[target$name]]
+      if (!is.null(locked)) {
+        stop(sprintf("TABLO UPDATE cannot change %s coefficient %s", locked,
+                     target$name), call. = FALSE)
+      }
       rhs = .tablo_update_expression(formula[[2L]], rhs, s$parsed$elements,
                                      product_variables)
     } else {
@@ -560,7 +580,8 @@ sparse_compile_spec = function(statements) {
   }, updates), function(update) update$target$name, "")
   initialization_formula_names = sparse_required_formula_names(
     equations, updates,
-    additional = c(setup_inputs, assertion_inputs, initial_formula_names)
+    additional = c(setup_inputs, assertion_inputs, initial_formula_names,
+                   intersect(names(coefficient_bounds), ordinary_names))
   )
   initial_updates = Filter(function(update) {
     update$class == "formula" && !isTRUE(update$postsim) &&
@@ -649,6 +670,10 @@ sparse_compile_spec = function(statements) {
     )
     action
   })
+  coefficient_updates = Filter(function(update) update$class == "update",
+                               simulation_updates)
+  updated = vapply(coefficient_updates, function(update) update$target$name, "")
+  updated_bounds = coefficient_bounds[intersect(names(coefficient_bounds), updated)]
   list(
     variables = variables,
     variable_by_name = variable_by_name,
@@ -658,8 +683,9 @@ sparse_compile_spec = function(statements) {
     initial_updates = initial_updates,
     simulation_updates = simulation_updates,
     simulation_actions = simulation_actions,
-    coefficient_updates = Filter(function(update) update$class == "update",
-                                  simulation_updates),
+    coefficient_updates = coefficient_updates,
+    coefficient_bounds = coefficient_bounds,
+    updated_coefficient_bounds = updated_bounds,
     formula_initialization_updates = formula_initialization_updates,
     ordinary_output_formulas = Filter(function(update) {
       update$target$name %in% ordinary_names && !isTRUE(update$initial)

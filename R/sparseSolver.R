@@ -3372,6 +3372,8 @@ sparse_check_budget = function(estimate, budget) {
     state, index, model$sparseSpec,
     updates = model$sparseSpec$coefficient_updates
   )
+  .tablo_check_coefficient_bounds(sparse_state_data(state),
+                                  model$sparseSpec$updated_coefficient_bounds, "UPDATE")
   if (isTRUE(measure)) {
     update_end = proc.time()[[3L]]
     update_bytes = sparse_gc_bytes()
@@ -3740,6 +3742,9 @@ sparse_solve_one_step = function(state, model, index, shocks, backend,
         state$data[coefficient_names] = .tablo_finish_euler_coefficients(
           coefficient_result, original_coefficients
         )
+        .tablo_check_coefficient_bounds(sparse_state_data(state),
+                                        model$sparseSpec$updated_coefficient_bounds,
+                                        "extrapolation")
       }
     }
     final_solution = sparse_add_solution(

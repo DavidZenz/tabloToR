@@ -17,6 +17,99 @@ solve_from_tablo = function(lines, closure, shocks, engine = "sparse",
   model
 }
 
+test_that("TABLO comments and separators respect quoted set labels", {
+  lines = c(
+    '! an unpaired " in a comment; !',
+    "![[! excluded text; ![[! nested; !]]! more excluded text !]]!",
+    'set reg read elements from file basedata header "REGS";',
+    "coefficient (all,r,reg) weight(r);",
+    'read weight from file basedata header "WGHT";',
+    "variable (change) a;", "variable (change) x;",
+    "variable (change) y;", "variable (change) z;",
+    'equation first # a label with " and ; # x = weight("a!b!c") * a;',
+    'equation second y = weight("a#b#c") * a;',
+    'equation third z = weight("a;b") * a;'
+  )
+  input = list(basedata = list(regs = c("a!b!c", "a#b#c", "a;b", "ac"),
+                               wght = c(5, 7, 9, 11)))
+  for (engine in c("sparse", "legacy")) {
+    model = solve_from_tablo(lines, "a", c("a[]" = 1), engine, input)
+    expected = c("x[]" = 5, "y[]" = 7, "z[]" = 9)
+    expect_equal(model$solution[names(expected)], expected)
+  }
+})
+
+test_that("coefficient bounds warn after initialization, updates and extrapolation", {
+  variables = c("variable (change) a;", "variable (change) x;",
+                "equation outcome x = a;")
+  read = c("coefficient (GE 0, <= 2) stock;",
+           'read stock from file basedata header "STOK";', variables)
+  update = c(read, "update (change) stock = a;")
+  extrapolate = c("coefficient (LT 2.3) stock;", "formula (initial) stock = 1;",
+                  variables, "update (change) stock = stock * a;")
+  for (engine in c("sparse", "legacy")) {
+    for (stock in c(-1, 3)) {
+      expect_warning(load_from_tablo(read, "a", engine,
+                                     list(basedata = list(stok = stock))),
+                     "stock is out of range after initialization")
+    }
+    for (stock in c(0, 2)) {
+      expect_no_warning(load_from_tablo(read, "a", engine,
+                                        list(basedata = list(stok = stock))))
+    }
+    expect_warning({
+      model = solve_from_tablo(update, "a", c("a[]" = -3), engine,
+                               list(basedata = list(stok = 2)))
+    }, "stock is out of range after UPDATE")
+    expect_equal(model$data$stock, -1)
+    expect_warning({
+      model = solve_from_tablo(extrapolate, "a", c("a[]" = 1), engine,
+                               steps = c(1L, 2L))
+    }, "stock is out of range after extrapolation")
+    expect_equal(model$data$stock, 2.5)
+  }
+})
+
+test_that("parameter and integer coefficients are protected from invalid writes", {
+  equations = c("variable (change) a;", "variable (change) x;",
+                "equation outcome x = a;")
+  for (engine in c("sparse", "legacy")) {
+    for (qualifier in c("parameter", "integer")) {
+      lines = c(sprintf("coefficient (%s) stock;", qualifier),
+                "formula (initial) stock = 2;", equations,
+                "update (change) stock = a;")
+      expect_error(load_from_tablo(lines, "a", engine),
+                   sprintf("UPDATE cannot change %s coefficient stock", toupper(qualifier)))
+    }
+    integer_read = c("set reg (north,south);", "coefficient (integer)(all,r,reg) count(r);",
+                     'read count("north") from file basedata header "CNT";', equations)
+    for (bad in list(2.5, "2")) {
+      expect_error(load_from_tablo(integer_read, "a", engine,
+                                   list(basedata = list(cnt = bad))),
+                   "READ count.*requires integer values")
+    }
+    good = load_from_tablo(integer_read, "a", engine, list(basedata = list(cnt = 2)))
+    expect_equal(as.numeric(good$data$count)[[1L]], 2)
+  }
+})
+
+test_that("linear variables are rejected in equation IF and SUM guards", {
+  basic = c("variable (change) a;", "variable (change) x;")
+  indexed = c("set reg (north,south);", "variable (change)(all,r,reg) a(r);",
+              "variable (change) x;")
+  for (engine in c("sparse", "legacy")) {
+    expect_error(load_from_tablo(c(basic, "equation outcome x = IF(a gt 0, a);"),
+                                 "a", engine), "linear variable a is forbidden in a guard")
+    expect_error(load_from_tablo(c(indexed,
+      "equation outcome x = sum(r,reg: a(r) gt 0, a(r));"), "a", engine),
+      "linear variable a is forbidden in a guard")
+    model = solve_from_tablo(c(indexed,
+      'equation outcome x = sum(r,reg: r eq "south", a(r));'),
+      "a", c('a["north"]' = 3, 'a["south"]' = 5), engine)
+    expect_equal(model$solution, c("x[]" = 5))
+  }
+})
+
 test_that("structured FGMRES requires a uniquely identified closure", {
   base = c(
     "set comm (goods);", "set acts (industry);", "set reg (north,south);",
@@ -114,15 +207,18 @@ test_that("explicit zero and cancelled shocks override legacy shock storage", {
   }
 })
 
-test_that("the sparse compiler rejects nonzero constant-only linear terms", {
+test_that("both engines reject constant-only and nonlinear equation terms", {
   variables = c("variable (change) a;", "variable (change) x;")
-  for (term in c("2", "(2^2)", "-2")) {
-    lines = c(variables, sprintf("equation outcome x = a + %s;", term))
-    expect_error(load_from_tablo(lines, "a"), "has no linear variable")
+  for (engine in c("sparse", "legacy")) {
+    for (term in c("2", "(2^2)", "-2", "a^2", "ABS(a)")) {
+      lines = c(variables, sprintf("equation outcome x = a + %s;", term))
+      expect_error(load_from_tablo(lines, "a", engine),
+                   "has no linear variable|Unsupported variable expression")
+    }
+    lines = c(variables, "equation outcome x - a = 0;")
+    model = solve_from_tablo(lines, "a", c("a[]" = 1), engine)
+    expect_equal(model$solution, c("x[]" = 1))
   }
-  lines = c(variables, "equation outcome x - a = 0;")
-  model = solve_from_tablo(lines, "a", c("a[]" = 1))
-  expect_equal(model$solution, c("x[]" = 1))
 })
 
 test_that("zero right-hand sides still require a nonsingular closure", {

@@ -42,6 +42,11 @@
                "integer" %in% .tablo_qualifiers(statement)) {
       target = sub("\\s*\\(.*$", "", statement$parsed$equation)
       integer_coefficients = c(integer_coefficients, trimws(target))
+    } else if (statement$class == "read" && length(integer_coefficients)) {
+      target = .parse_header_read(statement)$target
+      if (length(target) && target %in% integer_coefficients) {
+        statements[[id]]$integer_coefficient = TRUE
+      }
     } else if (statement$class == "formula") {
       if (grepl("^\\(\\s*default\\s*=\\s*(always|initial)\\s*\\)$",
                 trimws(statement$command))) {

@@ -335,10 +335,10 @@ GEModel = setRefClass(
         source_record$loaded_data = inputData
         source_record$data_fingerprint =
           .serialization_object_fingerprint(inputData)
-        if (engine == "sparse" && length(sparseSpec$compile_errors)) {
+        if (length(sparseSpec$compile_errors)) {
           errors = unique(as.character(sparseSpec$compile_errors))
           stop(sprintf(
-            "Sparse TABLO compilation failed for %s equation(s): %s",
+            "TABLO compilation failed for %s equation(s): %s",
             length(errors), paste(errors, collapse = "; ")
           ), call. = FALSE)
         }
@@ -352,6 +352,8 @@ GEModel = setRefClass(
           stop("TABLO generators are unavailable", call. = FALSE)
         }
         generated_data = generator(inputData)
+        .tablo_check_coefficient_bounds(generated_data, sparseSpec$coefficient_bounds,
+                                        "initialization")
         if (engine == "sparse") {
           generated_data = generateVariables(generated_data)
           sparse_state = sparse_make_state(generated_data)
@@ -395,7 +397,7 @@ GEModel = setRefClass(
         }
       }, error = function(error) {
         if (inherits(error, "GEModelR_validation_error")) stop(error)
-        remediation = if (grepl("Sparse TABLO compilation failed",
+        remediation = if (grepl("TABLO compilation failed",
                                 conditionMessage(error), fixed = TRUE)) {
           list(
             next_method = "loadTablo",
@@ -937,6 +939,8 @@ GEModel = setRefClass(
             # Update the data
             .transaction_fault("simulation-update")
             data <<- generateUpdates(data, phase = "update")
+            .tablo_check_coefficient_bounds(data, sparseSpec$updated_coefficient_bounds,
+                                            "UPDATE")
 
           }
           #browser()
@@ -978,6 +982,8 @@ GEModel = setRefClass(
             data[coefficient_names] <<- .tablo_finish_euler_coefficients(
               coefficient_result, originalData[coefficient_names]
             )
+            .tablo_check_coefficient_bounds(data, sparseSpec$updated_coefficient_bounds,
+                                            "extrapolation")
           }
         }
       }
