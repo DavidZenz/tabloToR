@@ -1160,6 +1160,77 @@
   invisible(payload)
 }
 
+.serialization_reconcile_set_labels = function(payload, restored) {
+  rebuilt = if (identical(payload$engine, "sparse")) {
+    sparse_state_data(restored$sparseState)
+  } else restored$data
+  renames = list()
+  for (set in restored$sparseSpec$ordinary_sets) {
+    old = payload$levels[[set]]
+    current = rebuilt[[set]]
+    if (is.character(old) && is.character(current) && !identical(old, current) &&
+        identical(tolower(old), current)) {
+      renames[[set]] = setNames(current, old)
+    }
+  }
+  if (!length(renames)) return(payload)
+
+  replace_labels = function(labels, set) {
+    replacement = renames[[set]]
+    if (!is.null(replacement) && length(labels)) {
+      selected = labels %in% names(replacement)
+      labels[selected] = replacement[labels[selected]]
+    }
+    labels
+  }
+  normalize_label_names = function(value) {
+    if (!is.null(names(value))) names(value) = tolower(names(value))
+    value
+  }
+  reconcile_fields = function(fields) {
+    for (field in names(fields)) {
+      if (field %in% names(renames) && identical(fields[[field]], payload$levels[[field]])) {
+        fields[[field]] = rebuilt[[field]]
+        next
+      }
+      value = fields[[field]]
+      axes = dimnames(value)
+      axis_sets = names(axes)
+      if (length(axis_sets)) {
+        for (axis in which(axis_sets %in% names(renames))) {
+          axes[axis] = list(replace_labels(axes[[axis]], axis_sets[[axis]]))
+        }
+        dimnames(value) = axes
+      } else if (is.null(dim(value)) && !is.null(names(value))) {
+        template_sets = names(dimnames(rebuilt[[field]]))
+        if (length(template_sets) == 1L) {
+          names(value) = replace_labels(names(value), template_sets[[1L]])
+        }
+      }
+      fields[field] = list(value)
+    }
+    for (field in intersect(c("variables", "equations"), names(fields))) {
+      fields[[field]] = tolower(fields[[field]])
+    }
+    for (field in intersect(c("variableNumbers", "equationNumbers"), names(fields))) {
+      fields[[field]] = normalize_label_names(fields[[field]])
+    }
+    fields
+  }
+  accepted = payload$accepted
+  accepted$data = reconcile_fields(accepted$data)
+  accepted$compact_output = reconcile_fields(accepted$compact_output)
+  accepted$solution = normalize_label_names(accepted$solution)
+  if ("solution" %in% names(accepted$compact_output)) {
+    accepted$compact_output$solution = normalize_label_names(accepted$compact_output$solution)
+  }
+  payload$accepted = accepted
+  payload$levels = reconcile_fields(payload$levels)
+  payload$shocks$labels = tolower(payload$shocks$labels)
+  payload$shocks$values = normalize_label_names(payload$shocks$values)
+  payload
+}
+
 .restore_logical_state_payload = function(payload, writer = NULL) {
   .validate_logical_state_payload(payload, writer = writer)
   lineage = .serialization_validate_package_lineage(
@@ -1189,6 +1260,7 @@
       "source reconstruction failed: %s", conditionMessage(error)
     ))
   })
+  payload = .serialization_reconcile_set_labels(payload, restored)
   .validate_reconstructed_logical_state(payload, restored)
 
   accepted_simulation = .serialization_has_accepted_levels(

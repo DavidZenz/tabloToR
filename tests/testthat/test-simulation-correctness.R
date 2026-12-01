@@ -1699,3 +1699,62 @@ test_that("mapping targets require a member of their destination set", {
     }
   }
 })
+
+test_that("older checkpoints preserve label coordinates across case normalization", {
+  lines = c(
+    'set zone read elements from file hdr header "REGS";',
+    "coefficient (all,k,zone) stock(k);", 'read stock from file hdr header "STOK";',
+    "variable (change)(all,k,zone) a(k);", "variable (change)(all,k,zone) x(k);",
+    "equation test (all,k,zone) x(k) = stock(k) * a(k);"
+  )
+  original = c("North", "South")
+  input = list(hdr = list(regs = original, stok = c(3, 5)))
+  old_names = function(labels) {
+    gsub("south", "South", gsub("north", "North", labels, fixed = TRUE), fixed = TRUE)
+  }
+  old_fields = function(fields) {
+    fields$zone = original
+    for (field in c("stock", "a", "x")) {
+      if (is.null(dim(fields[[field]]))) {
+        names(fields[[field]]) = original
+      } else {
+        dimnames(fields[[field]]) = list(zone = original)
+      }
+    }
+    for (field in intersect(c("equations", "variables"), names(fields))) {
+      fields[[field]] = old_names(fields[[field]])
+    }
+    for (field in intersect(c("equationNumbers", "variableNumbers"), names(fields))) {
+      names(fields[[field]]) = old_names(names(fields[[field]]))
+    }
+    fields
+  }
+  for (engine in c("sparse", "legacy")) {
+    model = solve_from_tablo(lines, "a", c('a["north"]' = 2, 'a["south"]' = 1),
+                             engine, input)
+    path = withr::local_tempfile()
+    model$saveState(path)
+    old = readRDS(path)
+    old$levels = old_fields(old$levels)
+    old$accepted$data = old_fields(old$accepted$data)
+    names(old$accepted$solution) = old_names(names(old$accepted$solution))
+    old$shocks$labels = old_names(old$shocks$labels)
+    names(old$shocks$values) = old_names(names(old$shocks$values))
+    saveRDS(old, path)
+
+    restored = GEModel$new()
+    restored$loadState(path)
+    expect_equal(restored$data$zone, c("north", "south"))
+    expect_equal(restored$data$hdr$regs, original)
+    labels = c('x["north"]', 'x["south"]')
+    expected = setNames(c(6, 5), labels)
+    expect_equal(restored$solution[labels], expected)
+    suppressMessages(restored$solveModel(iter = 1L, steps = 1L, engine = engine))
+    expect_equal(restored$solution[labels], expected)
+
+    dimnames(old$levels$stock) = list(zone = rev(original))
+    saveRDS(old, path)
+    expect_error(restored$loadState(path), "levels\\$stock dimensions")
+    expect_equal(restored$solution[labels], expected)
+  }
+})

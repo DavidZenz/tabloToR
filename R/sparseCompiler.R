@@ -752,6 +752,7 @@ sparse_compile_spec = function(statements) {
     deferred_output_actions = deferred_output_actions,
     post_actions = post_actions,
     post_fields = post_fields,
+    ordinary_sets = ordinary_sets,
     post_sets = unique(post_sets),
     post_dimensions = unique(unlist(lapply(post_actions, `[[`, "sets"),
                                     use.names = FALSE)),
