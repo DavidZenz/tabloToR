@@ -17,6 +17,114 @@ solve_from_tablo = function(lines, closure, shocks, engine = "sparse",
   model
 }
 
+test_that("structured FGMRES requires a uniquely identified closure", {
+  base = c(
+    "set comm (goods);", "set acts (industry);", "set reg (north,south);",
+    "variable (change)(all,r,reg) a(r);", "variable (change)(all,r,reg) x(r);",
+    "variable (change)(all,c,comm)(all,t,acts)(all,r,reg) qfd(c,t,r);",
+    "variable (change)(all,c,comm)(all,s,reg)(all,r,reg) qxs(c,s,r);",
+    "variable (change)(all,t,acts)(all,r,reg) pes(t,r);",
+    "variable (change)(all,c,comm) z(c);", "variable (change) w;",
+    "equation e_qfd (all,c,comm)(all,t,acts)(all,r,reg) qfd(c,t,r) = a(r);",
+    "equation e_qxs (all,c,comm)(all,s,reg)(all,r,reg) qxs(c,s,r) = a(s);",
+    "equation e_pes (all,t,acts)(all,r,reg) pes(t,r) = a(r);",
+    'equation scaled (all,c,comm) z(c) = a("north");',
+    'equation global w = a("south");'
+  )
+  equation = paste("equation outcome (all,r,reg) x(r) = a(r)",
+                   "- %s * sum(j,reg: j ne r,x(j));")
+  for (shock in c(0, 1)) {
+    shocks = setNames(rep(shock, 2L), c('a["north"]', 'a["south"]'))
+    model = load_from_tablo(c(base, sprintf(equation, 1)), "a")
+    model$setShocks(shocks)
+    expect_error(
+      suppressMessages(model$solveModel(iter = 1, steps = 1, engine = "sparse",
+                                        backend = "StructuredSchurFGMRES")),
+      "BTF factorization failed"
+    )
+    expect_length(model$solution, 0L)
+
+    model = load_from_tablo(c(base, sprintf(equation, 0.5)), "a")
+    model$setShocks(shocks)
+    suppressMessages(model$solveModel(iter = 1, steps = 1, engine = "sparse",
+                                      backend = "StructuredSchurFGMRES"))
+    expected = setNames(rep(shock * 2 / 3, 2L), c('x["north"]', 'x["south"]'))
+    expect_equal(model$solution[names(expected)], expected)
+  }
+})
+
+test_that("TABLO unary signs bind before powers across equations and updates", {
+  lines = c("coefficient scale;", "formula (initial) scale = -2^2;",
+            "coefficient stock;", "formula (initial) stock = 100;",
+            "variable (change) a;", "variable (change) x;", "variable (change) y;",
+            "equation first x = scale * a;",
+            "equation second y = -(2^2) * a;",
+            "update (change) stock = -2^2 * a;")
+  for (engine in c("sparse", "legacy")) {
+    for (vectorized in c(FALSE, TRUE)) {
+      withr::local_options(list(GEModelR.sparse.vectorized = vectorized))
+      model = solve_from_tablo(lines, "a", c("a[]" = 1), engine)
+      expect_equal(model$solution[c("x[]", "y[]")], c("x[]" = 4, "y[]" = -4))
+      expect_equal(model$data$stock, 104)
+    }
+  }
+})
+
+test_that("quoted TABLO labels keep operator text and punctuation", {
+  lines = c('set reg read elements from file basedata header "REGS";',
+            "coefficient (all,r,reg) weight(r);",
+            'read weight from file basedata header "WGHT";',
+            "coefficient report;", 'formula (initial) report = weight("eq");',
+            "assertion (initial) report eq 19;",
+            "variable (change) a;", "variable (change) x;",
+            "variable (change) y;", "variable (change) z;",
+            'equation first x = weight("ge") * a;',
+            'equation second y = weight("=") * a;',
+            'equation third z = weight("[west]") * a;')
+  input = list(basedata = list(regs = c("ge", ">=", "eq", "=", "[west]", "(west)"),
+                               wght = c(7, 11, 19, 23, 29, 31)))
+  for (engine in c("sparse", "legacy")) {
+    for (vectorized in c(FALSE, TRUE)) {
+      withr::local_options(list(GEModelR.sparse.vectorized = vectorized))
+      model = solve_from_tablo(lines, "a", c("a[]" = 1), engine, input)
+      expected = c("x[]" = 7, "y[]" = 23, "z[]" = 29)
+      expect_equal(model$solution[names(expected)], expected)
+    }
+  }
+})
+
+test_that("explicit zero and cancelled shocks override legacy shock storage", {
+  lines = c("variable (change) a;", "variable (change) x;",
+            "equation outcome x = a;")
+  for (engine in c("sparse", "legacy")) {
+    for (shocks in list(c("a[]" = 0), setNames(c(5, -5), rep("a[]", 2L)))) {
+      model = load_from_tablo(lines, "a", engine)
+      model$variableValues$a = 9
+      model$setShocks(shocks)
+      saved = withr::local_tempfile()
+      suppressMessages(model$solveModel(iter = 1, steps = 1, engine = engine))
+      expect_equal(model$solution, c("x[]" = 0))
+      model$saveState(saved)
+      expect_length(readRDS(saved)$shocks$values, 0L)
+
+      model$setShocks(NULL)
+      suppressMessages(model$solveModel(iter = 1, steps = 1, engine = engine))
+      expect_equal(model$solution, c("x[]" = 9))
+    }
+  }
+})
+
+test_that("the sparse compiler rejects nonzero constant-only linear terms", {
+  variables = c("variable (change) a;", "variable (change) x;")
+  for (term in c("2", "(2^2)", "-2")) {
+    lines = c(variables, sprintf("equation outcome x = a + %s;", term))
+    expect_error(load_from_tablo(lines, "a"), "has no linear variable")
+  }
+  lines = c(variables, "equation outcome x - a = 0;")
+  model = solve_from_tablo(lines, "a", c("a[]" = 1))
+  expect_equal(model$solution, c("x[]" = 1))
+})
+
 test_that("zero right-hand sides still require a nonsingular closure", {
   variables = c("variable (change) a;", "variable (change) b;",
                 "variable (change) x;", "variable (change) y;")

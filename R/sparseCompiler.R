@@ -2,6 +2,10 @@
 
 normalizeTabloExpression = function(text) {
   text = paste(as.character(text), collapse = " ")
+  .tablo_transform_unquoted(text, .normalize_tablo_operators)
+}
+
+.normalize_tablo_operators = function(text) {
   text = gsub("<>", "!=", text, fixed = TRUE)
   text = gsub("\\bge\\b", ">=", text, ignore.case = TRUE, perl = TRUE)
   text = gsub("\\ble\\b", "<=", text, ignore.case = TRUE, perl = TRUE)
@@ -18,21 +22,29 @@ normalizeTabloExpression = function(text) {
   text
 }
 
-sparse_parse_qualifier = function(element) {
+.tablo_parse_all = function(element) {
   element = trimws(element)
   element = sub("^\\(", "", element)
   element = sub("\\)$", "", element)
-  element = gsub(":", ",", element, fixed = TRUE)
   element = normalizeTabloExpression(element)
-  element = gsub("(?<![<>=!])=(?!=)", "==", element, perl = TRUE)
+  element = .tablo_transform_unquoted(element, function(text) {
+    text = sub("^(all\\s*,[^,]+,[[:space:]]*[a-z0-9_.]+[[:space:]]*):",
+               "\\1,", text, ignore.case = TRUE, perl = TRUE)
+    gsub("(?<![<>=!])=(?!=)", "==", text, perl = TRUE)
+  })
   if (grepl("^all\\s*,", element, ignore.case = TRUE)) {
     element = paste0(sub("^all\\s*,", "all(", element, ignore.case = TRUE), ")")
   }
-  parsed = tryCatch(str2lang(element), error = function(e) NULL)
+  parsed = tryCatch(.tablo_parse_expression(element), error = function(e) NULL)
   if (is.null(parsed) || length(parsed) < 3 ||
       !identical(as.character(parsed[[1]]), "all")) {
     stop(sprintf("Unsupported TABLO qualifier: %s", element), call. = FALSE)
   }
+  parsed
+}
+
+sparse_parse_qualifier = function(element) {
+  parsed = .tablo_parse_all(element)
   list(
     index = as.character(parsed[[2]]),
     set = tolower(as.character(parsed[[3]])),
@@ -206,9 +218,7 @@ sparse_terms_from_expr = function(expr,
                                   coefficient = quote(1),
                                   guards = list(),
                                   sums = list()) {
-  if (is.null(expr) || (!is.language(expr) && length(expr) == 1L)) {
-    return(list())
-  }
+  if (is.null(expr) || identical(expr, 0) || identical(expr, 0L)) return(list())
 
   if (sparse_ref_is_variable(expr, variable_names)) {
     return(list(list(
@@ -219,7 +229,10 @@ sparse_terms_from_expr = function(expr,
     )))
   }
 
-  if (!is.language(expr) || length(expr) == 0L) return(list())
+  if (!is.call(expr)) {
+    stop(sprintf("Linear equation term has no linear variable: %s", deparse1(expr)),
+         call. = FALSE)
+  }
   op = as.character(expr[[1]])
 
   if (op == "=" && length(expr) >= 3L) {
@@ -314,7 +327,8 @@ sparse_terms_from_expr = function(expr,
     ), call. = FALSE)
   }
 
-  list()
+  stop(sprintf("Linear equation term has no linear variable: %s", deparse1(expr)),
+       call. = FALSE)
 }
 
 .tablo_assertion_expressions = function(assertion) {
@@ -1046,6 +1060,7 @@ sparse_eval_expr = function(expr, state, bindings, index) {
     ))
   }
 
+  if (op == "(") return(sparse_eval_expr(expr[[2L]], state, bindings, index))
   if (op == "setpos") return(.sparse_set_position(expr, state, bindings, index))
   if (op == "sum" && length(expr) >= 4L) {
     set_name = tolower(as.character(expr[[3]]))

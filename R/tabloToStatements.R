@@ -100,11 +100,9 @@ cleanLine = function(line) {
 
   comment = trimws(comment)
   lineClean = trimws(lineClean)
-  lineClean=gsub('\\[','(',lineClean)
-  lineClean=gsub('\\]',')',lineClean)
-  lineClean=gsub('\\{','(',lineClean)
-  lineClean=gsub('\\}',')',lineClean)
-  lineClean=gsub('\\bif\\b','IF',lineClean)
+  lineClean = .tablo_transform_unquoted(lineClean, function(text) {
+    gsub('\\bif\\b', 'IF', chartr("[]{}", "()()", text))
+  })
   return(list(
     comment = comment,
     statement = lineClean

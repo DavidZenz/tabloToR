@@ -1038,11 +1038,9 @@ legacy_apply_labeled_values = function(data, values) {
 
 legacy_shocks_from_explicit = function(model) {
   explicit = model$explicitShocks
-  if (is.null(explicit) || !length(explicit$labels)) return(numeric())
-  resolved = legacy_resolve_model_labels(
-    model$data, explicit$labels, "Shock"
-  )
-  inferred = resolved$variable_names
+  inferred = if (length(explicit$labels)) {
+    legacy_resolve_model_labels(model$data, explicit$labels, "Shock")$variable_names
+  } else character()
   closure = unique(tolower(c(model$closure, inferred)))
   pieces = list()
   for (variable in closure) {
@@ -1384,7 +1382,7 @@ sparse_shocks_from_variable_values = function(model, state, index) {
 
 sparse_resolve_shocks = function(model, state, index) {
   explicit = model$explicitShocks
-  if (is.null(explicit) || !length(explicit$labels)) {
+  if (!length(explicit)) {
     explicit = sparse_shocks_from_variable_values(model, state, index)
   }
   positions = integer(length(explicit$labels))

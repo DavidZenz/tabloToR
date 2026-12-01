@@ -537,7 +537,7 @@
 
 .serialization_model_shocks = function(model) {
   explicit = model$explicitShocks
-  if (is.list(explicit) && length(explicit$labels)) {
+  if (length(explicit)) {
     return(sparse_normalize_shocks(explicit))
   }
   if (identical(model$loadedEngine, "sparse") &&
@@ -1222,7 +1222,7 @@
   restored$sparseState$.accepted_simulation = accepted_simulation
   restored$solution = payload$accepted$solution
   restored$compactOutput = payload$accepted$compact_output
-  restored$explicitShocks = payload$shocks
+  restored$explicitShocks = if (length(payload$shocks$labels)) payload$shocks else list()
   restored$shocks = setNames(
     payload$shocks$values, payload$shocks$labels
   )

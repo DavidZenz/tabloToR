@@ -38,9 +38,7 @@
 
 processUpdateStatement = function(s, target = NULL) {
   dimensions = s$parsed$elements[grep('\\(all,', s$parsed$elements)]
-  qualifiers = gsub('<>', '!=', gsub(':', ",", gsub(
-    '=', '==', gsub('\\(all,', 'all(', dimensions)
-  )))
+  qualifiers = lapply(dimensions, .tablo_parse_all)
 
 
 
@@ -67,7 +65,7 @@ processUpdateStatement = function(s, target = NULL) {
   if (length(qualifiers) > 0) {
     condition = list()
     for (l in 1:length(qualifiers)) {
-      q = str2lang(qualifiers[[l]])
+      q = qualifiers[[l]]
       if (length(q) == 4) {
         condition[[length(condition) + 1]] = deparse1(.tablo_with_division(correctFormula(
           deparse1(q[[4]]), preserve_assignment = FALSE
@@ -76,7 +74,7 @@ processUpdateStatement = function(s, target = NULL) {
     }
 
     for (l in 1:length(qualifiers)) {
-      q = str2lang(qualifiers[[l]])
+      q = qualifiers[[l]]
       if (l == 1) {
         expr = sprintf(
           'for(%s in %s){%s}',

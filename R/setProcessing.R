@@ -3,24 +3,71 @@ removeFunctions = function(exp) {
     '\\(', '[', deparse1(exp)
   ))))
 }
-correctFormula = function(formulaText, preserve_assignment = TRUE) {
+.tablo_transform_unquoted = function(text, transform, quoted = identity) {
+  literals = gregexpr('"(?:[^"\\\\]|\\\\.)*"|\'(?:[^\'\\\\]|\\\\.)*\'',
+                      text, perl = TRUE)[[1L]]
+  if (literals[[1L]] == -1L) return(transform(text))
+  ends = literals + attr(literals, "match.length") - 1L
+  gaps = substring(text, c(1L, ends + 1L), c(literals - 1L, nchar(text)))
+  gaps = transform(gaps)
+  paste0(gaps, c(quoted(substring(text, literals, ends)), ""), collapse = "")
+}
 
-  #formulaText = str2lang(gsub('\\]', ')', gsub('\\[', '(', deparse(gsub(":", "%:%", gsub("\\(all,", "all(", gsub('>==','>=',gsub('<==','<=',gsub('=','==',formulaText)))))))))
-  formulaText = normalizeTabloExpression(if (is.character(formulaText)) paste(formulaText, collapse = " ") else deparse1(formulaText))
-  assignment_match = regexec("^\\s*([^=]+?)\\s*=\\s*(.*)$", formulaText,
-                             perl = TRUE)
-  assignment_match = regmatches(formulaText, assignment_match)[[1]]
-  if (isTRUE(preserve_assignment) && length(assignment_match)) {
-    rhs = gsub("(?<![<>=!])=(?!=)", "==", assignment_match[[3]],
-               perl = TRUE)
-    formulaText = paste0(assignment_match[[2]], " = ", rhs)
-  } else {
-    formulaText = gsub("(?<![<>=!])=(?!=)", "==", formulaText,
-                       perl = TRUE)
+.tablo_mask_literals = function(text) {
+  .tablo_transform_unquoted(text, identity, function(x) strrep(" ", nchar(x)))
+}
+
+.tablo_parse_expression = function(text) {
+  .tablo_unary_precedence(str2lang(text))
+}
+
+.tablo_unary_precedence = function(expr) {
+  if (!is.call(expr)) return(expr)
+  for (i in seq_along(expr)[-1L]) {
+    if (!identical(expr[[i]], quote(expr = ))) {
+      expr[i] = list(.tablo_unary_precedence(expr[[i]]))
+    }
   }
-  formulaText = gsub("\\]", ")", gsub("\\[", "(", formulaText))
-  exp = normalizeIfCalls(.normalize_tablo_filtered_sums(str2lang(formulaText)))
-  return(functionToData(exp))
+  sign = expr[[1L]]
+  if (length(expr) == 2L &&
+      (identical(sign, as.name("-")) || identical(sign, as.name("+"))) &&
+      is.call(expr[[2L]]) && identical(expr[[2L]][[1L]], as.name("^"))) {
+    # TABLO applies unary signs before powers. R preserves explicit brackets
+    # in the parse tree, so forms like -(x^2) retain their intended grouping.
+    power = expr[[2L]]
+    power[[2L]] = call("(", call(as.character(sign), power[[2L]]))
+    return(power)
+  }
+  expr
+}
+
+correctFormula = function(formulaText, preserve_assignment = TRUE) {
+  text = normalizeTabloExpression(if (is.character(formulaText)) {
+    formulaText
+  } else {
+    deparse1(formulaText)
+  })
+  equality = "(?<![<>=!])=(?!=)"
+  text = .tablo_transform_unquoted(text, function(x) chartr("[]", "()", x))
+  assignment = NA_integer_
+  if (isTRUE(preserve_assignment)) {
+    masked = .tablo_mask_literals(text)
+    marks = gregexpr(paste0("[()]|", equality), masked, perl = TRUE)[[1L]]
+    tokens = substring(masked, marks, marks)
+    depth = cumsum((tokens == "(") - (tokens == ")"))
+    assignment = marks[tokens == "=" & depth == 0L][1L]
+  }
+  compare = function(x) gsub(equality, "==", x, perl = TRUE)
+  if (is.na(assignment)) {
+    text = .tablo_transform_unquoted(text, compare)
+  } else {
+    text = paste0(
+      .tablo_transform_unquoted(substr(text, 1L, assignment - 1L), compare), "=",
+      .tablo_transform_unquoted(substr(text, assignment + 1L, nchar(text)), compare)
+    )
+  }
+  expr = normalizeIfCalls(.normalize_tablo_filtered_sums(.tablo_parse_expression(text)))
+  functionToData(expr)
 }
 
 .tablo_sum_filter = function(domain) {

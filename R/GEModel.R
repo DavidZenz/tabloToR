@@ -452,8 +452,8 @@ GEModel = setRefClass(
           }
         )
       }
-      shocks <<- shocks
-      explicitShocks <<- normalized
+      shocks <<- if (is.null(shocks)) numeric() else shocks
+      explicitShocks <<- if (is.null(shocks)) list() else normalized
       .postsimRecord <<- list()
       lastDiagnostics <<- list()
     },
@@ -796,7 +796,7 @@ GEModel = setRefClass(
 
       #browser()
 
-      if (!is.null(explicitShocks) && length(explicitShocks$labels)) {
+      if (length(explicitShocks)) {
         shocks <<- legacy_shocks_from_explicit(.self)
       } else {
         shockPieces = unname(Map(function(f){
