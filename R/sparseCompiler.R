@@ -389,6 +389,27 @@ sparse_compile_spec = function(statements) {
     ref = correctFormula(s$parsed$equation)
     sparse_parse_ref(ref)$name
   }, character(1)))
+  target_name = "^([a-z][a-z0-9_.]*).*$"
+  ordinary_sets = vapply(Filter(function(statement) {
+    statement$class == "set" && !isTRUE(statement$postsim)
+  }, statements), function(statement) {
+    sub(target_name, "\\1", statement$parsed$equation)
+  }, "")
+  protected_targets = as.list(c(
+    setNames(rep("SET", length(ordinary_sets)), ordinary_sets),
+    setNames(rep("linear variable", length(variable_names)), variable_names)
+  ))
+  ordinary_assignments = Filter(function(statement) {
+    statement$class %in% c("formula", "read", "update") && !isTRUE(statement$postsim)
+  }, statements)
+  for (statement in ordinary_assignments) {
+    target = sub(target_name, "\\1", statement$parsed$equation)
+    kind = protected_targets[[target]]
+    if (!is.null(kind)) {
+      stop(sprintf("TABLO %s cannot assign %s %s",
+                   toupper(statement$class), kind, target), call. = FALSE)
+    }
+  }
 
   variables = list()
   variable_by_name = list()
@@ -515,10 +536,6 @@ sparse_compile_spec = function(statements) {
     target = tryCatch(sparse_parse_ref(formula[[2]]),
                       error = function(e) NULL)
     if (is.null(target)) next
-    if (!isTRUE(s$postsim) && target$name %in% variable_names) {
-      stop(sprintf("TABLO %s cannot assign linear variable %s",
-                   toupper(s$class), target$name), call. = FALSE)
-    }
     rhs = formula[[3]]
     if (s$class == "update") {
       if (!is.null(s$mapping)) {
@@ -677,12 +694,6 @@ sparse_compile_spec = function(statements) {
   ordinary_mappings = unlist(lapply(statements, function(statement) {
     if (!isTRUE(statement$postsim)) .tablo_parse_mapping(statement)$name
   }), use.names = FALSE)
-  ordinary_sets = vapply(Filter(function(statement) {
-    statement$class == "set" && !isTRUE(statement$postsim)
-  }, statements), function(statement) {
-    command = statement$parsed$equation
-    sub("^([a-z][a-z0-9_.]*).*$", "\\1", command)
-  }, "")
   post_sets = vapply(Filter(function(action) action$class == "set",
                             post_declarations), function(action) action$field, "")
   repeated_sets = c(ordinary_sets[duplicated(ordinary_sets)], post_sets[duplicated(post_sets)])

@@ -1839,7 +1839,7 @@ test_that("mapping indices carry destination labels across subset and nested ref
   }
 })
 
-test_that("a set cannot be redeclared after levels have been aligned to it", {
+test_that("a set cannot be overwritten after levels have been aligned to it", {
   base = c(
     "set zone (west,east);", "coefficient (all,k,zone) weight(k);",
     'read weight from file hdr header "WGHT";'
@@ -1855,6 +1855,22 @@ test_that("a set cannot be redeclared after levels have been aligned to it", {
     post = c("postsim (begin);", "set detail (one,two);", "set detail (two,one);", "postsim (end);")
     expect_error(load_from_tablo(c(base, tail, post), "a", engine, input),
                  "SET detail cannot be declared more than once")
+    assignments = c(
+      FORMULA = "formula (initial) zone = 1;",
+      READ = 'read zone from file hdr header "WGHT";',
+      UPDATE = "update (change) zone = 1;"
+    )
+    for (command in names(assignments)) {
+      expect_error(
+        load_from_tablo(c(base, tail, assignments[[command]]), "a", engine, input),
+        paste(command, "cannot assign SET zone")
+      )
+    }
+    expect_error(
+      load_from_tablo(c(base, tail, 'read a from file hdr header "WGHT";'), "a",
+                      engine, input),
+      "READ cannot assign linear variable a"
+    )
     model = solve_from_tablo(c(base, "set extra (east,west);", tail), "a",
                              c('a["east"]' = 2), engine, input)
     expect_equal(model$solution, c("x[]" = 10))
