@@ -3,13 +3,13 @@ Source-Path: R/modelSerialization.R
 Historical-Record-SHA256: d90948247e41b763dc740dc1f043a04f8b490d7507e13af44e39e6cad74904e6
 Historical-Patch-SHA256: 87aa97e3a61c07b2c072420b248a264315f7ffd29a0f10881cc12352274cf52f
 Historical-After-SHA256: c62a9223ab857b5ed871b856cf8feda0f3c4dd8386fe5d12e0888ffa1416ad3e
-Current-Source-Commit: 3150115826dcb00f9d83b87cb2a3d79e7270e180
-Current-Source-SHA256: b908a98fd01ea45fd3616dcd480d1ab44ba22b44162d89439ef710fee4b9be2a
+Current-Source-Commit: 942ff4dcc1f6ad08bdedb63aa563c66f552b41a4
+Current-Source-SHA256: 6f4566e6b9077ac1e027814604c98182cdd1eeed240b170b8dc7a90bea8453d4
 Current-Patch-Path: inst/migration/serialization-current.patch
-Current-Patch-SHA256: 563b09cfa1dd5daaf4fc9a10562eed44dc77ad447fda30a280ae1dc57d8c54b8
-Added-Functions: .serialization_atomic_save_rds;.serialization_is_exact_predecessor_source;.serialization_predecessor_data;.serialization_raw_fingerprint;.serialization_source_fingerprints_match
-Changed-Functions: .build_logical_state_payload;.validate_logical_state_payload;.validate_reconstructed_logical_state
+Current-Patch-SHA256: 14d58fe1d705c9876ac95757927a3ee3547fe0b4c32c4e4454e33457791cc399
+Added-Functions: .serialization_atomic_save_rds;.serialization_body_fingerprint;.serialization_has_accepted_levels;.serialization_is_exact_predecessor_source;.serialization_legacy_object_fingerprint;.serialization_map_text;.serialization_predecessor_data;.serialization_raw_fingerprint;.serialization_reconcile_set_labels;.serialization_source_fingerprints_match;.serialization_unmark_utf8;.serialization_xdr_body
+Changed-Functions: .build_logical_state_payload;.restore_logical_state_payload;.serialization_model_shocks;.serialization_object_fingerprint;.validate_logical_state_payload;.validate_reconstructed_logical_state
 Review-State: technically-verified
 Reviewer: Codex automated technical review (maintainer-requested)
-Reviewed-UTC: 2026-10-27T12:59:29Z
-Authorization: Maintainer-approved automated current-source verification; follow-up technical review for the requested release-blocker repair. Exact predecessor re-save normalization is regression-tested; original human approval and strict historical verifier remain unchanged. This record does not authorize publication.
+Reviewed-UTC: 2026-12-01T21:17:29Z
+Authorization: Maintainer authorized a scoped refresh for audited commit 942ff4d. The historical approval and patch remain independently verified. Publication is a separate decision.
