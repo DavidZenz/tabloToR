@@ -10,9 +10,17 @@ generateUpdates = function(statements) {
   formula_block = quote({})
   post_block = quote({})
   post_fields = character()
+  post_mappings = list()
   update_block = quote({})
   targets = character()
   for (s in statements) {
+    if (isTRUE(s$postsim) && length(s$mapping_dependencies)) {
+      post_block[[length(post_block) + 1L]] =
+        call(".tablo_check_mappings", quote(environment()), s$mapping_dependencies)
+    }
+    if (isTRUE(s$postsim) && s$class == "mapping") {
+      post_mappings[[s$mapping$name]] = s$mapping
+    }
     if (s$class == "update") {
       formula = correctFormula(s$parsed$equation)
       name = sparse_parse_ref(formula[[2L]])$name
@@ -58,6 +66,10 @@ generateUpdates = function(statements) {
       formula_block[[length(formula_block) + 1L]] =
         str2lang(processFormulaStatement(s))
     }
+  }
+  if (length(post_mappings)) {
+    post_block[[length(post_block) + 1L]] =
+      call(".tablo_check_mappings", quote(environment()), post_mappings)
   }
 
   function(data, phase = "all", check_assertions = TRUE) {

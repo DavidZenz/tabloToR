@@ -991,8 +991,9 @@
     if (!is.null(final_error)) {
       # Earlier version-1 checkpoints allocated report fields at load time.
       spec$post_actions = Filter(function(action) {
-        action$class %in% c("set", "coefficient", "read")
+        action$class %in% c("set", "coefficient", "mapping", "read")
       }, spec$post_actions)
+      spec$post_mappings = list()
       tryCatch({
         state = sparse_make_state(rebuilt_levels)
         .sparse_run_postsim(state, restored$sparseIndex, spec)

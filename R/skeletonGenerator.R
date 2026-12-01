@@ -5,7 +5,8 @@
   command = statement$parsed$equation
   parts = regmatches(command, regexec(pattern, command))[[1L]]
   if (!length(parts)) return(NULL)
-  list(name = parts[[2L]], from = parts[[3L]], to = parts[[4L]])
+  list(name = parts[[2L]], from = parts[[3L]], to = parts[[4L]],
+       onto = "onto" %in% .tablo_qualifiers(statement))
 }
 
 .tablo_mark_mappings = function(statements) {
@@ -17,9 +18,20 @@
       if (is.null(mapping)) stop("Invalid TABLO MAPPING declaration", call. = FALSE)
       mappings[[mapping$name]] = mapping
       statements[[id]]$mapping = mapping
-    } else if (length(mappings) && statement$class %in% c("formula", "read", "update")) {
-      target = sub("^([a-z][a-z0-9_.]*).*$", "\\1", statement$parsed$equation)
-      statements[[id]]["mapping"] = list(mappings[[target]])
+    } else if (length(mappings)) {
+      expression = statement$parsed$equation
+      if (statement$class %in% c("formula", "read", "update")) {
+        target_pattern = "^([a-z][a-z0-9_.]*).*"
+        target = sub(target_pattern, "\\1", expression)
+        statements[[id]]["mapping"] = list(mappings[[target]])
+        expression = sub("^[a-z][a-z0-9_.]*", "", expression)
+      }
+      text = .tablo_mask_literals(paste(c(unlist(statement$parsed$elements), expression),
+                                        collapse = " "))
+      calls = regmatches(text, gregexpr(
+        "(?<![a-z0-9_.])[a-z][a-z0-9_.]*(?=\\s*(?:\\(|\\[))", text, perl = TRUE
+      ))[[1L]]
+      statements[[id]]$mapping_dependencies = mappings[intersect(names(mappings), calls)]
     }
   }
   statements
@@ -50,6 +62,24 @@
   ordinal
 }
 
+.tablo_check_mappings = function(data, mappings) {
+  for (mapping in mappings) {
+    values = data[[mapping$name]]
+    from = data[[mapping$from]]
+    destination = data[[mapping$to]]
+    if (is.null(values) || is.null(from) || is.null(destination) ||
+        length(values) != length(from) || anyNA(values)) {
+      stop(sprintf("TABLO MAPPING %s is incomplete", mapping$name), call. = FALSE)
+    }
+    ordinals = .tablo_mapping_values(values, destination, mapping)
+    if (mapping$onto && length(unique(ordinals)) != length(destination)) {
+      stop(sprintf("TABLO MAPPING %s does not map onto SET %s",
+                   mapping$name, mapping$to), call. = FALSE)
+    }
+  }
+  invisible(NULL)
+}
+
 .tablo_postsim_structure = function(statement) {
   if (!isTRUE(statement$postsim)) return(NULL)
   expression = switch(statement$class,
@@ -64,7 +94,12 @@
 
 generateSkeleton = function(statements) {
   toRet = list('"/" <- .tablo_divide')
+  mappings = list()
   for (s in statements) {
+    if (length(s$mapping_dependencies)) {
+      toRet[[length(toRet) + 1L]] =
+        call(".tablo_check_mappings", quote(environment()), s$mapping_dependencies)
+    }
     if (!is.null(s$setup_formula)) {
       toRet[[length(toRet) + 1L]] = bquote(
         .sparse_setup_formula(.(s$setup_formula), environment())
@@ -85,10 +120,14 @@ generateSkeleton = function(statements) {
     }
     else if (s$class == "mapping") {
       toRet[[length(toRet) + 1L]] = .tablo_mapping_declaration(s$mapping)
+      mappings[[s$mapping$name]] = s$mapping
     }
     else if (s$class == 'read') {
       toRet[[length(toRet) + 1]] = processReadStatement(s)
     }
+  }
+  if (length(mappings)) {
+    toRet[[length(toRet) + 1L]] = call(".tablo_check_mappings", quote(environment()), mappings)
   }
 
   f = str2lang('function(data)return(data)')

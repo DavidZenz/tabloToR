@@ -1758,3 +1758,56 @@ test_that("older checkpoints preserve label coordinates across case normalizatio
     expect_equal(restored$solution[labels], expected)
   }
 })
+
+test_that("legacy and sparse shocks distinguish punctuation in quoted labels", {
+  lines = c(
+    'set zone read elements from file hdr header "REGS";',
+    "variable (change)(all,k,zone) a(k);", "variable (change)(all,k,zone) x(k);",
+    "equation test (all,k,zone) x(k) = a(k);"
+  )
+  members = c("a'b", "ab", "a,b")
+  input = list(hdr = list(regs = members))
+  shocks = setNames(c(3, 5, -2), sprintf('a["%s"]', members))
+  expected = setNames(unname(shocks), sprintf('x["%s"]', members))
+  for (engine in c("sparse", "legacy")) {
+    model = solve_from_tablo(lines, "a", shocks, engine, input)
+    expect_equal(model$solution[names(expected)], expected)
+  }
+})
+
+test_that("mappings are complete and onto before a report uses them", {
+  lines = c(
+    "set destination (first,second);", "coefficient (all,k,destination) weight(k);",
+    'read weight from file hdr header "WGHT";',
+    "variable (change) a;", "variable (change) x;", "equation test x = a;",
+    "postsim (begin);", "set origin (one,two);"
+  )
+  used = c("coefficient report;", 'formula report = weight(route("two"));')
+  input = list(hdr = list(wght = c(3, 5)))
+  for (engine in c("sparse", "legacy")) {
+    partial = c("mapping route from origin to destination;", 'formula route("one") = 1;')
+    finish = 'formula route("two") = 2;'
+    expect_error(
+      solve_from_tablo(c(lines, partial, used, finish, "postsim (end);"),
+                       "a", c("a[]" = 1), engine, input),
+      "MAPPING route is incomplete"
+    )
+    expect_error(
+      solve_from_tablo(c(lines, partial, "postsim (end);"), "a", c("a[]" = 1),
+                       engine, input),
+      "MAPPING route is incomplete"
+    )
+    expect_error(
+      solve_from_tablo(c(lines, "mapping (onto) route from origin to destination;",
+                         "formula (all,k,origin) route(k) = 1;", used, "postsim (end);"),
+                       "a", c("a[]" = 1), engine, input),
+      "MAPPING route does not map onto SET destination"
+    )
+    valid = solve_from_tablo(
+      c(lines, sub("mapping", "mapping (onto)", partial[1L]), partial[2L], finish,
+        used, "postsim (end);"),
+      "a", c("a[]" = 1), engine, input
+    )
+    expect_equal(unname(valid$data$report), 5)
+  }
+})

@@ -698,6 +698,7 @@ sparse_compile_spec = function(statements) {
     action$statement_id
   }, integer(1)))]
   post_actions = lapply(post_actions, function(action) {
+    action$mapping_dependencies = statements[[action$statement_id]]$mapping_dependencies
     if (action$class %in% c("formula", "read")) {
       target = if (action$class == "formula") action$target$name else action$field
       if (!target %in% post_targets) {
@@ -752,6 +753,9 @@ sparse_compile_spec = function(statements) {
     deferred_output_actions = deferred_output_actions,
     post_actions = post_actions,
     post_fields = post_fields,
+    post_mappings = lapply(Filter(function(statement) {
+      statement$class == "mapping" && isTRUE(statement$postsim)
+    }, statements), function(statement) statement$mapping),
     ordinary_sets = ordinary_sets,
     post_sets = unique(post_sets),
     post_dimensions = unique(unlist(lapply(post_actions, `[[`, "sets"),

@@ -701,6 +701,7 @@ sparse_make_state = function(data) {
 .sparse_run_postsim = function(state, index, spec, check_assertions = TRUE) {
   for (action in spec$post_actions) {
     if (action$class == "assertion" && !check_assertions) next
+    .tablo_check_mappings(sparse_state_data(state), action$mapping_dependencies)
     if (action$class %in% c("set", "coefficient", "mapping", "read")) {
       bindings = list2env(sparse_state_data(state),
                           parent = environment(.sparse_run_postsim))
@@ -716,6 +717,7 @@ sparse_make_state = function(data) {
       sparse_apply_updates(state, index, spec, updates = list(action))
     }
   }
+  .tablo_check_mappings(sparse_state_data(state), spec$post_mappings)
   index
 }
 
@@ -961,7 +963,10 @@ sparse_process_tablo = function(tabloPath) {
 }
 
 .legacy_label_key = function(labels) {
-  gsub("[\\\"'[:space:]]", "", as.character(labels))
+  vapply(labels, function(label) {
+    ref = sparse_parse_label(label)
+    paste0(ref$name, "[", paste(encodeString(ref$indices, quote = '"'), collapse = ","), "]")
+  }, "", USE.NAMES = FALSE)
 }
 
 legacy_resolve_model_labels = function(data, labels, role = "Model") {
