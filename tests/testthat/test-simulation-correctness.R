@@ -1387,14 +1387,19 @@ test_that("updated coefficients cannot be assigned by an always formula", {
 test_that("PostSim formulas can assign a mapping declared in PostSim", {
   lines = c(
     "variable (change) a;", "variable (change) x;", "equation outcome x = a;",
+    "set dst (first,second);", "coefficient (all,k,dst) weight(k);",
+    'read weight from file hdr header "WGHT";',
     "postsim (begin);",
-    "set src (one,two);", "set dst (first,second);",
+    "set src (one,two);",
     "mapping route from src to dst;", "formula (all,i,src) route(i) = $pos(i);",
+    "coefficient report;", "formula report = SUM(i,src, $pos(i) * weight(route(i)));",
     "postsim (end);"
   )
+  input = list(hdr = list(wght = c(5, 6)))
   for (engine in c("sparse", "legacy")) {
-    model = solve_from_tablo(lines, "a", c("a[]" = 1), engine)
+    model = solve_from_tablo(lines, "a", c("a[]" = 1), engine, input)
     expect_equal(as.numeric(model$data$route), c(1, 2))
+    expect_equal(unname(model$data$report), 17)
     expect_equal(model$solution, c("x[]" = 1))
   }
 })

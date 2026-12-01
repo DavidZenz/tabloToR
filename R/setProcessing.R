@@ -125,26 +125,16 @@ functionToData = function(exp) {
                 'ifelse',
                 'isin',
                 'setpos')
-  if (length(exp) == 1) {
-    return(exp)
-  } else    if (!(as.character(exp[[1]]) %in% dataNames)) {
-    dataName = exp[[1]]
-    exp[[1]] = as.name('[')
-
-    for (c2 in length(exp):2) {
-      exp[[c2 + 1]] = exp[[c2]]
-    }
-
-    exp[[2]] = dataName
-    return(exp)
+  if (!is.call(exp) || length(exp) == 1L) return(exp)
+  if (!(as.character(exp[[1L]]) %in% dataNames)) {
+    exp = as.call(c(list(as.name("[")), as.list(exp)))
   }
-
-  else{
-    for (c1 in 1:length(exp)) {
-      exp[[c1]] = functionToData(exp[[c1]])
+  for (i in seq_along(exp)[-1L]) {
+    if (!identical(exp[[i]], quote(expr = ))) {
+      exp[i] = list(functionToData(exp[[i]]))
     }
-    return(exp)
   }
+  exp
 }
 normalizeIfCalls = function(exp) {
   if (!is.language(exp) || is.name(exp) || length(exp) == 0L) return(exp)
