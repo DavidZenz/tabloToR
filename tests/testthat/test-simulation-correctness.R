@@ -1838,3 +1838,44 @@ test_that("mapping indices carry destination labels across subset and nested ref
                  "MAPPING route cannot be assigned after use")
   }
 })
+
+test_that("a set cannot be redeclared after levels have been aligned to it", {
+  base = c(
+    "set zone (west,east);", "coefficient (all,k,zone) weight(k);",
+    'read weight from file hdr header "WGHT";'
+  )
+  tail = c("variable (change)(all,k,zone) a(k);", "variable (change) x;",
+           "equation test x = SUM(k,zone,weight(k)*a(k));")
+  input = list(hdr = list(wght = c(3, 5)))
+  for (engine in c("sparse", "legacy")) {
+    expect_error(load_from_tablo(c(base, "set zone (east,west);", tail), "a", engine, input),
+                 "SET zone cannot be declared more than once")
+    expect_error(load_from_tablo(c(base, "coefficient zone;", tail), "a", engine, input),
+                 "SET zone conflicts with another ordinary declaration")
+    post = c("postsim (begin);", "set detail (one,two);", "set detail (two,one);", "postsim (end);")
+    expect_error(load_from_tablo(c(base, tail, post), "a", engine, input),
+                 "SET detail cannot be declared more than once")
+    model = solve_from_tablo(c(base, "set extra (east,west);", tail), "a",
+                             c('a["east"]' = 2), engine, input)
+    expect_equal(model$solution, c("x[]" = 10))
+  }
+})
+
+test_that("BY_ELEMENTS transfers member identities rather than mapping ordinals", {
+  lines = c(
+    "set parent (one,two,three);", "set child (two,three);", "subset child is subset of parent;",
+    "set origin (only);","coefficient (all,k,parent) weight(k);",
+    'read weight from file hdr header "WGHT";',
+    "mapping parent_map from origin to parent;", 'formula parent_map("only") = 2;',
+    "mapping child_map from origin to child;",
+    'formula (by_elements) child_map("only") = (parent_map("only"));',
+    "variable (change) a;", "variable (change) x;",
+    'equation test x = weight(child_map("only")) * a;'
+  )
+  input = list(hdr = list(wght = c(3, 5, 11)))
+  for (engine in c("sparse", "legacy")) {
+    model = solve_from_tablo(lines, "a", c("a[]" = 1), engine, input)
+    expect_equal(model$solution, c("x[]" = 5))
+    expect_equal(as.numeric(model$data$child_map), 1)
+  }
+})

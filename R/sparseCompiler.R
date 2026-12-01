@@ -685,6 +685,16 @@ sparse_compile_spec = function(statements) {
   }, "")
   post_sets = vapply(Filter(function(action) action$class == "set",
                             post_declarations), function(action) action$field, "")
+  repeated_sets = c(ordinary_sets[duplicated(ordinary_sets)], post_sets[duplicated(post_sets)])
+  if (length(repeated_sets)) {
+    stop(sprintf("TABLO SET %s cannot be declared more than once",
+                 repeated_sets[[1L]]), call. = FALSE)
+  }
+  set_collisions = intersect(ordinary_sets, c(names(equation_ranks), ordinary_mappings))
+  if (length(set_collisions)) {
+    stop(sprintf("TABLO SET %s conflicts with another ordinary declaration",
+                 set_collisions[[1L]]), call. = FALSE)
+  }
   post_fields = unique(vapply(post_declarations, function(action) action$field, ""))
   collisions = intersect(post_fields, c(names(equation_ranks), ordinary_sets,
                                         ordinary_mappings))

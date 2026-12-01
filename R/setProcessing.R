@@ -72,6 +72,19 @@ correctFormula = function(formulaText, preserve_assignment = TRUE, mappings = NU
   expr
 }
 
+.tablo_mapping_element_expr = function(value, mappings) {
+  if (!is.call(value)) return(value)
+  if (identical(value[[1L]], as.name("("))) {
+    value[[2L]] = .tablo_mapping_element_expr(value[[2L]], mappings)
+  } else if (identical(value[[1L]], as.name("[")) && is.name(value[[2L]])) {
+    mapping = mappings[[as.character(value[[2L]])]]
+    if (!is.null(mapping)) {
+      return(call(".tablo_mapping_member", value, as.name(mapping$to)))
+    }
+  }
+  value
+}
+
 .tablo_mapping_indices = function(expr, mappings) {
   if (!is.call(expr)) return(expr)
   bracket = identical(expr[[1L]], as.name("["))
@@ -79,13 +92,7 @@ correctFormula = function(formulaText, preserve_assignment = TRUE, mappings = NU
   for (i in arguments) {
     if (identical(expr[[i]], quote(expr = ))) next
     value = .tablo_mapping_indices(expr[[i]], mappings)
-    if (bracket && is.call(value) && identical(value[[1L]], as.name("[")) &&
-        is.name(value[[2L]])) {
-      mapping = mappings[[as.character(value[[2L]])]]
-      if (!is.null(mapping)) {
-        value = call(".tablo_mapping_member", value, as.name(mapping$to))
-      }
-    }
+    if (bracket) value = .tablo_mapping_element_expr(value, mappings)
     expr[i] = list(value)
   }
   expr
@@ -96,8 +103,14 @@ correctFormula = function(formulaText, preserve_assignment = TRUE, mappings = NU
 }
 
 .tablo_statement_formula = function(statement, preserve_assignment = TRUE) {
-  correctFormula(statement$parsed$equation, preserve_assignment = preserve_assignment,
-                 mappings = statement$mapping_dependencies)
+  expr = correctFormula(statement$parsed$equation, preserve_assignment = preserve_assignment,
+                        mappings = statement$mapping_dependencies)
+  if (statement$class == "formula" && !is.null(statement$mapping) &&
+      length(statement$mapping_dependencies) &&
+      "by_elements" %in% .tablo_qualifiers(statement)) {
+    expr[[3L]] = .tablo_mapping_element_expr(expr[[3L]], statement$mapping_dependencies)
+  }
+  expr
 }
 
 .tablo_sum_filter = function(domain) {
