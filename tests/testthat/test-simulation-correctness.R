@@ -1956,3 +1956,63 @@ test_that("indexed assertions resolve named vectors left by one-dimensional form
     expect_error(load_from_tablo(wrong, "a", engine, input), "TABLO assertion.*failed")
   }
 })
+
+test_that("new partial shocks replace old components in updates and reports", {
+  lines = c(
+    "set zone (west,east);", "coefficient (all,k,zone) stock(k);",
+    'read stock from file hdr header "STOK";',
+    "variable (change)(all,k,zone) a(k);", "variable (change)(all,k,zone) b(k);",
+    "variable (change)(all,k,zone) x(k);",
+    "equation test (all,k,zone) x(k) = a(k) + b(k);",
+    "update (change)(all,k,zone) stock(k) = a(k) + b(k);",
+    "postsim (begin);", "coefficient (all,k,zone) report(k);",
+    "formula (all,k,zone) report(k) = stock(k) + a(k) + b(k);", "postsim (end);"
+  )
+  input = list(hdr = list(stok = c(10, 20)))
+  first = c('a["west"]' = 3, 'b["east"]' = 5)
+  checkpoint = tempfile(fileext = ".rds")
+  on.exit(unlink(checkpoint))
+  for (engine in c("sparse", "legacy")) {
+    for (vectorized in if (engine == "sparse") c(TRUE, FALSE) else FALSE) {
+      withr::local_options(list(GEModelR.sparse.vectorized = vectorized))
+      model = solve_from_tablo(lines, c("a", "b"), first, engine, input)
+      expect_equal(as.numeric(model$data$stock), c(13, 25))
+      model$saveState(checkpoint)
+      restored = GEModel$new()
+      restored$loadState(checkpoint)
+      restored$setShocks(c('a["east"]' = 2))
+      suppressMessages(restored$solveModel(iter = 1L, steps = 1L, engine = engine))
+      expect_equal(as.numeric(restored$solution), c(0, 2))
+      expect_equal(as.numeric(restored$data$stock), c(13, 27))
+      expect_equal(as.numeric(restored$data$report), c(13, 29))
+      restored$setShocks(c('a["east"]' = 0))
+      suppressMessages(restored$solveModel(iter = 1L, steps = 1L, engine = engine))
+      expect_equal(as.numeric(restored$data$stock), c(13, 27))
+      expect_equal(as.numeric(restored$data$report), c(13, 27))
+
+      model$setShocks(NULL)
+      model$variableValues = list(a = array(c(NA_real_, 2), 2,
+                                           list(zone = c("west", "east"))))
+      suppressMessages(model$solveModel(iter = 1L, steps = 1L, engine = engine))
+      expect_equal(as.numeric(model$solution), c(0, 2))
+      expect_equal(as.numeric(model$data$stock), c(13, 27))
+      expect_equal(as.numeric(model$data$report), c(13, 29))
+    }
+  }
+})
+
+test_that("a singleton indexed variable keeps its shock coordinate", {
+  lines = c(
+    "set zone (west);", "variable (change)(all,k,zone) a(k);",
+    "variable (change)(all,k,zone) x(k);", "equation test (all,k,zone) x(k) = 2*a(k);"
+  )
+  for (engine in c("sparse", "legacy")) {
+    model = solve_from_tablo(lines, "a", c('a["west"]' = 2), engine)
+    expect_equal(model$solution, c('x["west"]' = 4))
+
+    model$setShocks(NULL)
+    model$variableValues = list(a = array(-3, 1, list(zone = "west")))
+    suppressMessages(model$solveModel(iter = 1L, steps = 1L, engine = engine))
+    expect_equal(model$solution, c('x["west"]' = -6))
+  }
+})

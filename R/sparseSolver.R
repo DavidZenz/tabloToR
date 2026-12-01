@@ -1041,43 +1041,37 @@ legacy_apply_labeled_values = function(data, values) {
   data
 }
 
-legacy_shocks_from_explicit = function(model) {
+legacy_resolve_shocks = function(model) {
   explicit = model$explicitShocks
+  if (!length(explicit)) {
+    pieces = lapply(names(model$variableValues), function(name) {
+      toVector(model$variableValues[[name]], name)
+    })
+    explicit = sparse_normalize_shocks(do.call(c, pieces))
+  }
   inferred = if (length(explicit$labels)) {
     legacy_resolve_model_labels(model$data, explicit$labels, "Shock")$variable_names
   } else character()
   closure = unique(tolower(c(model$closure, inferred)))
-  pieces = list()
-  for (variable in closure) {
-    values = model$variableValues[[variable]]
-    if (is.null(values)) values = model$data[[variable]]
-    if (is.null(values)) next
-    piece = toVector(values, variable)
-    piece[] = 0
-    pieces[[length(pieces) + 1L]] = piece
-  }
-  shocks = if (length(pieces)) do.call(c, pieces) else numeric()
-  if (!length(shocks)) {
-    shocks = setNames(numeric(), character())
-  }
+  declared = as.character(model$data$variables)
+  owners = tolower(sub("\\[.*$", "", declared))
+  labels = as.character(unlist(lapply(closure, function(variable) {
+    declared[owners == variable]
+  }), use.names = FALSE))
+  shocks = setNames(numeric(length(labels)), labels)
   explicit_keys = .legacy_label_key(explicit$labels)
   unique_keys = unique(explicit_keys)
   explicit_values = vapply(unique_keys, function(value) {
     sum(explicit$values[explicit_keys == value])
   }, numeric(1))
-  explicit_labels = explicit$labels[match(unique_keys, explicit_keys)]
   keep = !is.na(explicit_values) & explicit_values != 0
-  explicit_values = explicit_values[keep]
-  explicit_labels = explicit_labels[keep]
-  positions = match(unique_keys[keep], .legacy_label_key(names(shocks)))
+  positions = match(unique_keys[keep], .legacy_label_key(labels))
   if (anyNA(positions)) {
     stop("Resolved shock labels are absent from legacy closure storage",
          call. = FALSE)
   }
-  for (i in seq_along(explicit_labels)) {
-    shocks[[positions[[i]]]] = explicit_values[[i]]
-  }
-  shocks[!is.na(shocks)]
+  shocks[positions] = explicit_values[keep]
+  shocks
 }
 
 sparse_normalize_shocks = function(shocks) {
@@ -1209,7 +1203,6 @@ sparse_data_linear_index = function(ref, state, bindings, index) {
          call. = FALSE)
   }
   positions = integer(length(dims))
-  dim_names = dimnames(array)
   for (d in seq_along(dims)) {
     value = sparse_ref_value(ref$indices[[d]], state, bindings, index)
     source_set = if (is.name(ref$indices[[d]])) {
@@ -1367,7 +1360,7 @@ sparse_endogenous_labels = function(index) {
   labels
 }
 
-sparse_shocks_from_variable_values = function(model, state, index) {
+sparse_shocks_from_variable_values = function(model, index) {
   values_list = model$variableValues
   if (is.null(values_list) || !length(values_list)) {
     return(sparse_normalize_shocks(NULL))
@@ -1377,7 +1370,6 @@ sparse_shocks_from_variable_values = function(model, state, index) {
   for (variable in index$variables) {
     if (!isTRUE(variable$exogenous)) next
     array = values_list[[variable$name]]
-    if (is.null(array)) array = sparse_state_data(state)[[variable$name]]
     if (is.null(array)) next
     flat = as.numeric(array)
     positions = which(!is.na(flat) & flat != 0)
@@ -1393,7 +1385,7 @@ sparse_shocks_from_variable_values = function(model, state, index) {
 sparse_resolve_shocks = function(model, state, index) {
   explicit = model$explicitShocks
   if (!length(explicit)) {
-    explicit = sparse_shocks_from_variable_values(model, state, index)
+    explicit = sparse_shocks_from_variable_values(model, index)
   }
   positions = integer(length(explicit$labels))
   ordinary = logical(length(explicit$labels))
@@ -1786,7 +1778,6 @@ sparse_eval_expr_vectorized = function(expr, state, bindings, index, n = NULL) {
                    ref$name, length(dims), length(ref$indices)),
            call. = FALSE)
     }
-    data_dim_names = dimnames(data)
     positions = lapply(seq_along(dims), function(d) {
       item = ref$indices[[d]]
       value = sparse_vectorized_index_value(item, bindings, state, index, n)
@@ -2651,6 +2642,23 @@ sparse_apply_shocks = function(state, index, shocks) {
       )
     }
   }
+  invisible(NULL)
+}
+
+sparse_clear_omitted_shocks = function(state, index, shocks) {
+  data = sparse_state_data(state)
+  for (variable in index$variables) {
+    if (!isTRUE(variable$exogenous)) next
+    values = data[[variable$name]]
+    previous = which(values != 0)
+    positions = variable$global_start + previous - 1L
+    omitted = previous[!positions %in% shocks$positions]
+    if (length(omitted)) {
+      values[omitted] = 0
+      data[[variable$name]] = values
+    }
+  }
+  state$data = data
   invisible(NULL)
 }
 
@@ -3640,6 +3648,7 @@ sparse_solve_one_step = function(state, model, index, shocks, backend,
   )
   start_time = proc.time()[[3L]]
   shocks = sparse_resolve_shocks(model, state, index)
+  if (accepted_simulation) sparse_clear_omitted_shocks(state, index, shocks)
   change_mask = sparse_change_mask(index)
   final_solution = NULL
   applied_shocks = list(

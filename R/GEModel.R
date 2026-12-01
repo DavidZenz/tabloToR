@@ -794,35 +794,7 @@ GEModel = setRefClass(
       .transaction_fault("compilation")
       data <<- data[setdiff(names(data), sparseSpec$post_fields)]
 
-      # Create a shock variable
-
-      #browser()
-
-      if (length(explicitShocks)) {
-        shocks <<- legacy_shocks_from_explicit(.self)
-      } else {
-        shockPieces = unname(Map(function(f){
-          toVector(variableValues[[f]],f)
-        }, names(variableValues)))
-        resolvedShocks = if (length(shockPieces)) {
-          do.call(c, shockPieces)
-        } else {
-          setNames(numeric(), character())
-        }
-        keepShocks = !is.na(resolvedShocks)
-        resolvedShocks = setNames(
-          as.numeric(resolvedShocks[keepShocks]), names(resolvedShocks)[keepShocks]
-        )
-        if (!length(resolvedShocks)) {
-          variableLabels = as.character(data$variables)
-          variableNames = tolower(sub("\\[.*$", "", variableLabels))
-          closureLabels = variableLabels[variableNames %in% closure]
-          resolvedShocks = setNames(
-            numeric(length(closureLabels)), closureLabels
-          )
-        }
-        shocks <<- resolvedShocks
-      }
+      shocks <<- legacy_resolve_shocks(.self)
 
       #browser()
 
