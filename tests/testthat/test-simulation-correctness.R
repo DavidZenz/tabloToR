@@ -1540,3 +1540,43 @@ test_that("compact output accepts axes used only by selected coefficients", {
     expect_equal(unname(model$solution), 1)
   }
 })
+
+test_that("a summed left-hand side is solved without an unbound pivot index", {
+  lines = c(
+    "set zone (west,east);", "coefficient (all,k,zone)(all,j,zone) weight(k,j);",
+    'read weight from file hdr header "WGHT";',
+    "variable (change)(all,k,zone) a(k);", "variable (change)(all,k,zone) x(k);",
+    "equation test (all,k,zone) SUM(j,zone,weight(k,j) * x(j)) = a(k);"
+  )
+  weight = rbind(c(3, 1), c(2, 4))
+  input = list(hdr = list(wght = weight))
+  for (engine in c("sparse", "legacy")) {
+    model = solve_from_tablo(lines, "a", c('a["west"]' = 5, 'a["east"]' = 10),
+                             engine, input)
+    expect_equal(as.numeric(model$solution), solve(weight, c(5, 10)))
+  }
+})
+
+test_that("SparseM compatibility preserves irregular sparse row entries", {
+  lines = c(
+    "set zone (west,east,central);",
+    "coefficient (all,k,zone)(all,j,zone) weight(k,j);",
+    'read weight from file hdr header "WGHT";',
+    "variable (change)(all,k,zone) a(k);",
+    "variable (change)(all,k,zone) x(k);",
+    "equation test (all,k,zone) SUM(j,zone,weight(k,j) * x(j)) = a(k);"
+  )
+  weight = rbind(c(4, 0, 1), c(0, 5, 2), c(1, 2, 6))
+  labels = c('a["west"]', 'a["east"]', 'a["central"]')
+  model = load_from_tablo(lines, "a", "sparse", list(hdr = list(wght = weight)))
+  model$setShocks(setNames(c(1, 2, 3), labels))
+  suppressMessages(model$solveModel(iter = 1L, steps = 1L, engine = "sparse",
+                                     backend = "SparseM", reduction = "off"))
+  expect_equal(as.numeric(model$solution), solve(weight, c(1, 2, 3)))
+  weight[2L, 3L] = 3
+  model$loadData(list(hdr = list(wght = weight)), engine = "sparse")
+  model$setShocks(setNames(c(1, 2, 3), labels))
+  expect_error(model$solveModel(iter = 1L, steps = 1L, engine = "sparse",
+                                backend = "SparseM", reduction = "off"),
+               "SparseM.*requires a symmetric positive-definite coefficient matrix")
+})

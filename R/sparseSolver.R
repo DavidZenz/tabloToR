@@ -2176,6 +2176,8 @@ sparse_lhs_column_order = function(index, state) {
         equation$terms[1L]
       } else list()
     }
+    # A SUM's index is bound while emitting its terms, not by the equation row.
+    candidates = Filter(function(term) !length(term$sums), candidates)
     if (!length(candidates)) next
     vectorized = sparse_vectorized_bindings(equation$domains, index)
     mapped = lapply(candidates, function(term) {
@@ -2227,18 +2229,14 @@ sparse_as_sparsem_csr = function(A) {
   if (!requireNamespace("SparseM", quietly = TRUE)) {
     stop("backend='SparseM' requires the SparseM package", call. = FALSE)
   }
-  entries = Matrix::summary(A)
-  keep = !is.na(entries$x) & entries$x != 0
-  entries$i = as.integer(entries$i[keep])
-  entries$j = as.integer(entries$j[keep])
-  entries$x = as.numeric(entries$x[keep])
-  counts = tabulate(entries$i, nbins = nrow(A))
+  general = methods::as(methods::as(Matrix::drop0(A), "dMatrix"), "generalMatrix")
+  rows = methods::as(general, "RsparseMatrix")
   methods::new(
     "matrix.csr",
-    ra = entries$x,
-    ja = entries$j,
-    ia = as.integer(c(1L, 1L + cumsum(counts))),
-    dimension = as.integer(dim(A))
+    ra = rows@x,
+    ja = rows@j + 1L,
+    ia = rows@p + 1L,
+    dimension = dim(rows)
   )
 }
 solve_sparse_system = function(A, rhs, backend = "Matrix",
@@ -2296,6 +2294,12 @@ solve_sparse_system = function(A, rhs, backend = "Matrix",
       reduced$A, reduced$rhs
     )
   } else {
+    if (!Matrix::isSymmetric(reduced$A, tol = 0, check.attributes = FALSE)) {
+      stop(paste(
+        "The SparseM compatibility backend requires a symmetric positive-definite coefficient matrix.",
+        "Use backend = 'Matrix' for general TABLO systems."
+      ), call. = FALSE)
+    }
     csr = sparse_as_sparsem_csr(reduced$A)
     reduced_solution = as.numeric(SparseM::solve(csr, reduced$rhs))
   }
