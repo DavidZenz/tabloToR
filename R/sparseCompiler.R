@@ -1167,7 +1167,7 @@ sparse_eval_expr = function(expr, state, bindings, index) {
       return(sparse_implicit_exogenous_zero(array, ref$name, index))
     }
     dims = dim(array)
-    if (is.null(dims)) {
+    if (is.null(dims) && is.null(names(array))) {
       return(sparse_implicit_exogenous_zero(
         as.numeric(array), ref$name, index
       ))

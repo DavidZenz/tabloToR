@@ -1936,3 +1936,23 @@ test_that("checkpoints restore ordinary formula targets with integer input", {
     }
   }
 })
+
+test_that("indexed assertions resolve named vectors left by one-dimensional formulas", {
+  lines = c(
+    "set zone (a,b);", "set selected (b);", "subset selected is subset of zone;",
+    "coefficient (all,k,zone) gain(k);", 'read gain from file hdr header "GAIN";',
+    'formula (initial) gain("a") = 2;',
+    'assertion (initial)(all,k,zone: k ne "a") gain(k) eq 5;',
+    "assertion (initial)(all,k,selected) gain(k) eq 5;",
+    "variable (change)(all,k,zone) a(k);", "variable (change) x;",
+    'equation test x = SUM(k,zone,IF(k ne "a",2*gain(k)*a(k))+IF(k eq "a",gain(k)*a(k)));'
+  )
+  input = list(hdr = list(gain = c(99, 5)))
+  shocks = c('a["a"]' = 3, 'a["b"]' = -1)
+  for (engine in c("sparse", "legacy")) {
+    model = solve_from_tablo(lines, "a", shocks, engine, input)
+    expect_equal(model$solution, c("x[]" = -4))
+    wrong = sub("eq 5", "eq 2", lines, fixed = TRUE)
+    expect_error(load_from_tablo(wrong, "a", engine, input), "TABLO assertion.*failed")
+  }
+})

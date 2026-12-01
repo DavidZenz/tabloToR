@@ -1197,6 +1197,11 @@ sparse_data_linear_index = function(ref, state, bindings, index) {
     stop(sprintf("Data array %s is missing", ref$name), call. = FALSE)
   }
   dims = dim(array)
+  dim_names = dimnames(array)
+  if (is.null(dims) && !is.null(names(array))) {
+    dims = length(array)
+    dim_names = list(names(array))
+  }
   if (is.null(dims) || !length(ref$indices)) return(1L)
   if (length(ref$indices) != length(dims)) {
     stop(sprintf("Data array %s expects %s indices, got %s",
@@ -1767,6 +1772,11 @@ sparse_eval_expr_vectorized = function(expr, state, bindings, index, n = NULL) {
       stop(sprintf("Data array %s is missing", ref$name), call. = FALSE)
     }
     dims = dim(data)
+    data_dim_names = dimnames(data)
+    if (is.null(dims) && !is.null(names(data))) {
+      dims = length(data)
+      data_dim_names = list(names(data))
+    }
     if (is.null(dims) || !length(ref$indices)) {
       data = sparse_implicit_exogenous_zero(data, ref$name, index)
       return(rep(as.numeric(data), length.out = n))
