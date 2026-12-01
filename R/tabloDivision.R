@@ -57,8 +57,10 @@
         statements[[id]]$class = "formula_default"
       } else {
         target = sub("\\s*[(=].*$", "", statement$parsed$equation)
+        integer = trimws(target) %in% integer_coefficients
+        statements[[id]]$integer_coefficient = integer
         statements[[id]]$formula_initial_default =
-          formula_initial_default || trimws(target) %in% integer_coefficients
+          formula_initial_default || integer
         statements[[id]]$division = if (postsim) post else normal
       }
     }

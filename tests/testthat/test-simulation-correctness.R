@@ -343,10 +343,10 @@ test_that("loaded formula and read order governs every first Euler step", {
   }
 })
 
-test_that("later partial reads pick up updated values from the same slice", {
+test_that("a partially read coefficient retains its updated slice across steps", {
   lines = c(
     "set reg (north,south);", "coefficient (all,r,reg) stock(r);",
-    "formula (always)(all,r,reg) stock(r) = 5;",
+    "formula (initial)(all,r,reg) stock(r) = 5;",
     'read stock("north") from file basedata header "STOK";',
     "variable (change) a;", "variable (change) x;",
     'equation outcome x = stock("north") * a;',
@@ -1307,4 +1307,712 @@ test_that("sparse compact output refreshes ordinary formula dependencies", {
   restored = GEModel$new()
   restored$loadState(saved)
   expect_equal(restored$compactOutput$report, 60)
+})
+
+test_that("required partial reads preserve closing delimiters inside labels", {
+  base = c(
+    'set reg read elements from file basedata header "REGS";',
+    "coefficient (all,r,reg) stock(r);",
+    "formula (initial)(all,r,reg) stock(r) = 2;",
+    "variable (change) a;", "variable (change) x;",
+    'equation outcome x = stock("a)b") * a;'
+  )
+  input = list(basedata = list(regs = c("plain", "a)b"), stok = 7))
+  for (engine in c("sparse", "legacy")) {
+    for (label in c('"a)b"', "'a)b'")) {
+      lines = append(base, sprintf('read stock(%s) from file basedata header "STOK";',
+                                   label), after = 3L)
+      model = solve_from_tablo(lines, "a", c("a[]" = 1), engine, input)
+      expect_equal(as.numeric(model$data$stock), c(2, 7))
+      expect_equal(model$solution, c("x[]" = 7))
+      expect_error(
+        load_from_tablo(lines, "a", engine, list(basedata = input$basedata["regs"])),
+        'READ stock from file basedata header "stok" is missing'
+      )
+    }
+  }
+})
+
+test_that("PostSim writes can only target coefficients declared in PostSim", {
+  base = c(
+    "coefficient stock;", "formula (initial) stock = 2;",
+    "variable (change) a;", "variable (change) x;", "equation outcome x = stock * a;",
+    "postsim (begin);", "file (old) reports;", "coefficient report;"
+  )
+  input = list(reports = list(stok = 99))
+  for (engine in c("sparse", "legacy")) {
+    expect_error(load_from_tablo(c(base, "coefficient stock;", "postsim (end);"),
+                                 "a", engine, input),
+                 "PostSim declaration cannot reuse ordinary field stock")
+    for (field in c("stock", "x", "undeclared")) {
+      for (statement in c(sprintf("formula %s = 99;", field),
+                          sprintf('read %s from file reports header "STOK";', field))) {
+        expect_error(load_from_tablo(c(base, statement, "postsim (end);"),
+                                     "a", engine, input),
+                     sprintf("PostSim (FORMULA|READ).*%s.*declared in PostSim", field))
+      }
+    }
+    for (statement in c("formula report = stock * x;",
+                        'read report from file reports header "STOK";')) {
+      model = solve_from_tablo(c(base, statement, "postsim (end);"),
+                               "a", c("a[]" = 1), engine, input)
+      expect_equal(model$data$report, if (startsWith(statement, "formula")) 4 else 99)
+      expect_equal(model$data$stock, 2)
+      expect_equal(model$solution, c("x[]" = 2))
+      suppressMessages(model$solveModel(iter = 1L, steps = 1L, engine = engine,
+                                         postsim = FALSE))
+      expect_equal(model$solution, c("x[]" = 2))
+    }
+  }
+})
+
+test_that("updated coefficients cannot be assigned by an always formula", {
+  base = c(
+    "coefficient stock;", "formula (initial) stock = 2;",
+    "variable (change) a;", "variable (change) x;", "equation outcome x = stock * a;"
+  )
+  for (engine in c("sparse", "legacy")) {
+    for (statements in list(c("formula (always) stock = 2;", "update (change) stock = a;"),
+                            c("update (change) stock = a;", "formula stock = 2;"))) {
+      expect_error(load_from_tablo(c(base, statements), "a", engine),
+                   "FORMULA\\(ALWAYS\\).*updated coefficient stock")
+    }
+    model = solve_from_tablo(c(base, "update (change) stock = a;"),
+                             "a", c("a[]" = 4), engine, steps = 2L)
+    expect_equal(model$data$stock, 6)
+    expect_equal(model$solution, c("x[]" = 12))
+  }
+})
+
+test_that("PostSim formulas can assign a mapping declared in PostSim", {
+  lines = c(
+    "variable (change) a;", "variable (change) x;", "equation outcome x = a;",
+    "set dst (first,second);", "coefficient (all,k,dst) weight(k);",
+    'read weight from file hdr header "WGHT";',
+    "postsim (begin);",
+    "set src (one,two);",
+    "mapping route from src to dst;", "formula (all,i,src) route(i) = $pos(i);",
+    "coefficient report;", "formula report = SUM(i,src, $pos(i) * weight(route(i)));",
+    "postsim (end);"
+  )
+  input = list(hdr = list(wght = c(5, 6)))
+  for (engine in c("sparse", "legacy")) {
+    model = solve_from_tablo(lines, "a", c("a[]" = 1), engine, input)
+    expect_equal(as.numeric(model$data$route), c(1, 2))
+    expect_equal(unname(model$data$report), 17)
+    expect_equal(model$solution, c("x[]" = 1))
+  }
+})
+
+test_that("a quoted coefficient index can match a linear variable name", {
+  lines = c(
+    "set zone (a,b);", "coefficient (all,i,zone) weight(i);",
+    'read weight from file hdr header "WGHT";',
+    "variable (change) a;", "variable (change) x;",
+    'equation test x = (weight("a") - weight("b")) * a;'
+  )
+  for (engine in c("sparse", "legacy")) {
+    model = solve_from_tablo(lines, "a", c("a[]" = 2), engine,
+                             list(hdr = list(wght = c(5, 2))))
+    expect_equal(model$solution, c("x[]" = 6))
+  }
+})
+
+test_that("a fixed quoted index selects the correct linear variable element", {
+  lines = c(
+    "set zone (west,east);",
+    "variable (change)(all,k,zone) a(k);", "variable (change) x;",
+    'equation test x = 2 * a("east");'
+  )
+  for (engine in c("sparse", "legacy")) {
+    model = solve_from_tablo(lines, "a", c('a["east"]' = 3, 'a["west"]' = 5), engine)
+    expect_equal(model$solution, c("x[]" = 6))
+  }
+})
+
+test_that("formula assignments honor parameter and integer coefficients", {
+  parameters = c(
+    "coefficient stock;", "formula (initial) stock = 2;", "update (change) stock = a;",
+    "coefficient (parameter) weight;", "variable (change) a;", "variable (change) x;",
+    "equation outcome x = weight * a;"
+  )
+  integers = c(
+    "set reg (north,south);", "coefficient (integer)(all,r,reg) count(r);",
+    "coefficient fraction;", 'read fraction from file basedata header "FRAC";',
+    "formula (initial)(all,r,reg) count(r) = fraction;",
+    "variable (change) a;", "variable (change) x;",
+    'equation outcome x = count("north") * a;'
+  )
+  for (engine in c("sparse", "legacy")) {
+    expect_error(
+      load_from_tablo(c(parameters, "formula (always) weight = stock;"), "a", engine),
+      "FORMULA\\(ALWAYS\\).*PARAMETER coefficient weight"
+    )
+    model = solve_from_tablo(c(parameters, "formula (initial) weight = stock;"),
+                             "a", c("a[]" = 4), engine, steps = 2L)
+    expect_equal(model$data$weight, 2)
+    expect_equal(model$solution, c("x[]" = 8))
+    expect_error(load_from_tablo(integers, "a", engine,
+                                 list(basedata = list(frac = 2.5))),
+                 "FORMULA.*INTEGER coefficient count.*integer values")
+    model = solve_from_tablo(integers, "a", c("a[]" = 1), engine,
+                             list(basedata = list(frac = 2)))
+    expect_equal(as.numeric(model$data$count), c(2, 2))
+    expect_equal(model$solution, c("x[]" = 2))
+  }
+})
+
+test_that("real coefficient READ rejects character header values before solving", {
+  lines = c(
+    "coefficient (ge 0) stock;", 'read stock from file basedata header "STOK";',
+    "variable (change) a;", "variable (change) x;", "equation outcome x = stock * a;"
+  )
+  for (engine in c("sparse", "legacy")) {
+    for (vectorized in if (engine == "sparse") c(TRUE, FALSE) else FALSE) {
+      withr::local_options(list(GEModelR.sparse.vectorized = vectorized))
+      expect_error(
+        load_from_tablo(lines, "a", engine, list(basedata = list(stok = "-2"))),
+        'READ stock from file basedata header "stok" requires numeric values'
+      )
+      expect_warning({
+        model = solve_from_tablo(lines, "a", c("a[]" = 1), engine,
+                                 list(basedata = list(stok = -2)))
+      }, "stock is out of range after initialization")
+      expect_equal(model$solution, c("x[]" = -2))
+    }
+  }
+})
+
+test_that("coefficient and set reads reject ambiguous header names", {
+  lines = c(
+    'set reg read elements from file basedata header "REGS";',
+    "coefficient (all,r,reg) stock(r);",
+    'read stock from file basedata header "STOK";',
+    "variable (change) a;", "variable (change) x;",
+    'equation outcome x = stock("north") * a;'
+  )
+  for (engine in c("sparse", "legacy")) {
+    for (stock in list(c(2, 7), c(7, 2))) {
+      input = list(basedata = list(regs = c("north", "south"),
+                                   stok = stock, stok = rev(stock)))
+      expect_error(load_from_tablo(lines, "a", engine, input),
+                   'file basedata has duplicate header "stok"')
+    }
+    duplicated_set = list(basedata = list(regs = c("north", "south"),
+                                          regs = c("south", "north"), stok = c(2, 7)))
+    expect_error(load_from_tablo(lines, "a", engine, duplicated_set),
+                 'file basedata has duplicate header "regs"')
+  }
+})
+
+test_that("set labels read from in-memory data match TABLO case", {
+  lines = c(
+    'set reg read elements from file hdr header "REGS";',
+    "coefficient (all,r,reg) weight(r);",
+    "formula (initial)(all,r,reg) weight(r) = 2;",
+    'read weight("North") from file hdr header "WGHT";',
+    "variable (change)(all,r,reg) a(r);",
+    "variable (change)(all,r,reg) x(r);",
+    "equation test (all,r,reg) x(r) = weight(r) * a(r);"
+  )
+  input = list(hdr = list(regs = c("North", "SOUTH"), wght = 7))
+  for (engine in c("sparse", "legacy")) {
+    model = solve_from_tablo(lines, "a", c('a["north"]' = 3, 'a["south"]' = 2),
+                             engine, input)
+    expected = c('x["north"]' = 21, 'x["south"]' = 4)
+    expect_equal(model$solution[names(expected)], expected)
+    expect_equal(as.numeric(model$data$weight), c(7, 2))
+  }
+})
+
+test_that("compact output accepts axes used only by selected coefficients", {
+  lines = c(
+    "set reg (north,south);", "coefficient (all,r,reg) weight(r);",
+    'read weight from file basedata header "WGHT";',
+    "variable (change) a;", "variable (change) x;", "equation outcome x = a;"
+  )
+  input = list(basedata = list(wght = c(7, 11)))
+  for (postsim in c(TRUE, FALSE)) {
+    model = load_from_tablo(lines, "a", "sparse", input)
+    model$setShocks(c("a[]" = 1))
+    expect_error(model$solveModel(iter = 1, steps = 1, engine = "sparse",
+                                  postsim = postsim, output = "compact",
+                                  variables = "weight", dimensions = list(reg = "absent")),
+                 "dimension 'reg' has unknown label")
+    suppressMessages(model$solveModel(iter = 1, steps = 1, engine = "sparse",
+                                       postsim = postsim, output = "compact",
+                                       variables = "weight", dimensions = list(reg = "south")))
+    expect_identical(dimnames(model$compactOutput$weight), list(reg = "south"))
+    expect_equal(as.numeric(model$compactOutput$weight), 11)
+    expect_equal(unname(model$solution), 1)
+  }
+})
+
+test_that("a summed left-hand side is solved without an unbound pivot index", {
+  lines = c(
+    "set zone (west,east);", "coefficient (all,k,zone)(all,j,zone) weight(k,j);",
+    'read weight from file hdr header "WGHT";',
+    "variable (change)(all,k,zone) a(k);", "variable (change)(all,k,zone) x(k);",
+    "equation test (all,k,zone) SUM(j,zone,weight(k,j) * x(j)) = a(k);"
+  )
+  weight = rbind(c(3, 1), c(2, 4))
+  input = list(hdr = list(wght = weight))
+  for (engine in c("sparse", "legacy")) {
+    model = solve_from_tablo(lines, "a", c('a["west"]' = 5, 'a["east"]' = 10),
+                             engine, input)
+    expect_equal(as.numeric(model$solution), solve(weight, c(5, 10)))
+  }
+})
+
+test_that("SparseM compatibility preserves irregular sparse row entries", {
+  lines = c(
+    "set zone (west,east,central);",
+    "coefficient (all,k,zone)(all,j,zone) weight(k,j);",
+    'read weight from file hdr header "WGHT";',
+    "variable (change)(all,k,zone) a(k);",
+    "variable (change)(all,k,zone) x(k);",
+    "equation test (all,k,zone) SUM(j,zone,weight(k,j) * x(j)) = a(k);"
+  )
+  weight = rbind(c(4, 0, 1), c(0, 5, 2), c(1, 2, 6))
+  labels = c('a["west"]', 'a["east"]', 'a["central"]')
+  model = load_from_tablo(lines, "a", "sparse", list(hdr = list(wght = weight)))
+  model$setShocks(setNames(c(1, 2, 3), labels))
+  suppressMessages(model$solveModel(iter = 1L, steps = 1L, engine = "sparse",
+                                     backend = "SparseM", reduction = "off"))
+  expect_equal(as.numeric(model$solution), solve(weight, c(1, 2, 3)))
+  weight[2L, 3L] = 3
+  model$loadData(list(hdr = list(wght = weight)), engine = "sparse")
+  model$setShocks(setNames(c(1, 2, 3), labels))
+  expect_error(model$solveModel(iter = 1L, steps = 1L, engine = "sparse",
+                                backend = "SparseM", reduction = "off"),
+               "SparseM.*requires a symmetric positive-definite coefficient matrix")
+})
+
+test_that("linear variables cannot be targets of ordinary assignments", {
+  lines = c("variable (change) a;", "variable (change) x;", "equation test x = a;",
+            "coefficient stock;", "formula (initial) stock = 2;")
+  for (engine in c("sparse", "legacy")) {
+    for (statement in c("formula (initial) a = 99;", "formula (always) x = 99;",
+                        "update (change) x = a;")) {
+      expect_error(load_from_tablo(c(lines, statement), "a", engine),
+                   "cannot assign linear variable")
+    }
+    valid = c(lines, "update (change) stock = x;", "postsim (begin);",
+              "coefficient report;", "formula report = x;", "postsim (end);")
+    model = solve_from_tablo(valid, "a", c("a[]" = 3), engine)
+    expect_equal(model$data$stock, 5)
+    expect_equal(model$data$report, 3)
+  }
+})
+
+test_that("PostSim statements preserve the ordinary declaration namespace", {
+  lines = c("set zone (west,east);", "variable (change)(all,k,zone) a(k);",
+            "variable (change) x;", "equation test x = sum(k,zone,a(k));",
+            "coefficient stock;", "formula (initial) stock = 2;", "postsim (begin);")
+  forbidden = c("update (change) stock = x;", "equation extra x = x;",
+                "variable (change) extra;")
+  for (engine in c("sparse", "legacy")) {
+    for (statement in c("set zone (east,west);", "coefficient zone;",
+                        "mapping zone from zone to zone;")) {
+      expect_error(load_from_tablo(c(lines, statement, "postsim (end);"), "a", engine),
+                   "PostSim declaration cannot reuse ordinary field zone")
+    }
+    for (statement in forbidden) {
+      expect_error(load_from_tablo(c(lines, statement, "postsim (end);"), "a", engine),
+                   "not allowed in PostSim")
+    }
+    valid = c(lines, "set selected (east);",
+              "coefficient report;", 'formula report = a("east");', "postsim (end);")
+    model = solve_from_tablo(valid, "a", c('a["east"]' = 3), engine)
+    expect_equal(unname(model$data$report), 3)
+    expect_equal(model$data$zone, c("west", "east"))
+  }
+})
+
+test_that("variable component order follows the declaration indices", {
+  variables = c(
+    "variable (change)(all,d,dst)(all,o,orig) a(o,d);",
+    "variable (change)(all,o,orig)(all,d,dst) x(d,o);"
+  )
+  lines = c(
+    "set orig (west,east);", "set dst (one,two,three);", variables,
+    "coefficient (all,d,dst)(all,o,orig) weight(o,d);",
+    'read weight from file hdr header "WGHT";',
+    "equation test (all,o,orig)(all,d,dst) x(d,o) = weight(o,d) * a(o,d);"
+  )
+  input = list(hdr = list(wght = matrix(c(11, 12, 21, 22, 31, 32), 2L, 3L)))
+  shocks = c('a["west","three"]' = 2, 'a["east","one"]' = 3)
+  expected = c('x["three","west"]' = 62, 'x["one","east"]' = 36)
+  for (engine in c("sparse", "legacy")) {
+    for (vectorized in if (engine == "sparse") c(TRUE, FALSE) else FALSE) {
+      withr::local_options(list(GEModelR.sparse.vectorized = vectorized))
+      model = solve_from_tablo(lines, "a", shocks, engine, input)
+      expect_equal(model$solution[names(expected)], expected)
+      expect_equal(sum(abs(model$solution)), sum(expected))
+    }
+  }
+})
+
+test_that("ordinary mappings can be assigned and used during initialization", {
+  start = c("set origin (north,south);", "set destination (one,two);",
+            "mapping route from origin to destination;",
+            "coefficient (all,k,destination) weight(k);",
+            'read weight from file hdr header "WGHT";')
+  tail = c("variable (change) a;", "variable (change) x;",
+           'equation test x = (2 * weight(route("north")) + weight(route("south"))) * a;')
+  input = list(hdr = list(wght = c(3, 5), rout = c("one", "two")))
+  for (engine in c("sparse", "legacy")) {
+    assignments = c("formula (initial)(all,k,origin) route(k) = $pos(k);",
+                    'read (by_elements) route from file hdr header "ROUT";')
+    for (assignment in assignments) {
+      model = solve_from_tablo(c(start, assignment, tail), "a", c("a[]" = 2),
+                               engine, input)
+      expect_equal(model$solution, c("x[]" = 22))
+      expect_equal(as.numeric(model$data$route), c(1, 2))
+    }
+    bad = input
+    bad$hdr$rout = c("one", "unknown")
+    expect_error(load_from_tablo(c(start, assignments[[2L]], tail), "a", engine, bad),
+                 "MAPPING route assigns an invalid member of SET destination")
+  }
+})
+
+test_that("mapping targets require a member of their destination set", {
+  start = c(
+    "set destination (one,two);", "coefficient (all,k,destination) weight(k);",
+    'read weight from file hdr header "WGHT";',
+    "variable (change) a;", "variable (change) x;", "equation test x = a;",
+    "postsim (begin);", "set origin (only);", "mapping route from origin to destination;"
+  )
+  tail = c("coefficient report;", 'formula report = weight(route("only"));', "postsim (end);")
+  input = list(hdr = list(wght = c(3, 5)))
+  for (engine in c("sparse", "legacy")) {
+    for (value in c("1.5", "3", "0", '"unknown"')) {
+      lines = c(start, sprintf('formula route("only") = %s;', value), tail)
+      expect_error(solve_from_tablo(lines, "a", c("a[]" = 1), engine, input),
+                   "MAPPING route assigns an invalid member of SET destination")
+    }
+    for (value in c("2", '"two"')) {
+      lines = c(start, sprintf('formula route("only") = %s;', value), tail)
+      model = solve_from_tablo(lines, "a", c("a[]" = 1), engine, input)
+      expect_equal(unname(model$data$report), 5)
+    }
+  }
+})
+
+test_that("older checkpoints preserve label coordinates across case normalization", {
+  lines = c(
+    'set zone read elements from file hdr header "REGS";',
+    "coefficient (all,k,zone) stock(k);", 'read stock from file hdr header "STOK";',
+    "variable (change)(all,k,zone) a(k);", "variable (change)(all,k,zone) x(k);",
+    "equation test (all,k,zone) x(k) = stock(k) * a(k);"
+  )
+  original = c("North", "South")
+  input = list(hdr = list(regs = original, stok = c(3, 5)))
+  old_names = function(labels) {
+    gsub("south", "South", gsub("north", "North", labels, fixed = TRUE), fixed = TRUE)
+  }
+  old_fields = function(fields) {
+    fields$zone = original
+    for (field in c("stock", "a", "x")) {
+      if (is.null(dim(fields[[field]]))) {
+        names(fields[[field]]) = original
+      } else {
+        dimnames(fields[[field]]) = list(zone = original)
+      }
+    }
+    for (field in intersect(c("equations", "variables"), names(fields))) {
+      fields[[field]] = old_names(fields[[field]])
+    }
+    for (field in intersect(c("equationNumbers", "variableNumbers"), names(fields))) {
+      names(fields[[field]]) = old_names(names(fields[[field]]))
+    }
+    fields
+  }
+  for (engine in c("sparse", "legacy")) {
+    model = solve_from_tablo(lines, "a", c('a["north"]' = 2, 'a["south"]' = 1),
+                             engine, input)
+    path = withr::local_tempfile()
+    model$saveState(path)
+    old = readRDS(path)
+    old$levels = old_fields(old$levels)
+    old$accepted$data = old_fields(old$accepted$data)
+    names(old$accepted$solution) = old_names(names(old$accepted$solution))
+    old$shocks$labels = old_names(old$shocks$labels)
+    names(old$shocks$values) = old_names(names(old$shocks$values))
+    saveRDS(old, path)
+
+    restored = GEModel$new()
+    restored$loadState(path)
+    expect_equal(restored$data$zone, c("north", "south"))
+    expect_equal(restored$data$hdr$regs, original)
+    labels = c('x["north"]', 'x["south"]')
+    expected = setNames(c(6, 5), labels)
+    expect_equal(restored$solution[labels], expected)
+    suppressMessages(restored$solveModel(iter = 1L, steps = 1L, engine = engine))
+    expect_equal(restored$solution[labels], expected)
+
+    dimnames(old$levels$stock) = list(zone = rev(original))
+    saveRDS(old, path)
+    expect_error(restored$loadState(path), "levels\\$stock dimensions")
+    expect_equal(restored$solution[labels], expected)
+  }
+})
+
+test_that("legacy and sparse shocks distinguish punctuation in quoted labels", {
+  lines = c(
+    'set zone read elements from file hdr header "REGS";',
+    "variable (change)(all,k,zone) a(k);", "variable (change)(all,k,zone) x(k);",
+    "equation test (all,k,zone) x(k) = a(k);"
+  )
+  members = c("a'b", "ab", "a,b")
+  input = list(hdr = list(regs = members))
+  shocks = setNames(c(3, 5, -2), sprintf('a["%s"]', members))
+  expected = setNames(unname(shocks), sprintf('x["%s"]', members))
+  for (engine in c("sparse", "legacy")) {
+    model = solve_from_tablo(lines, "a", shocks, engine, input)
+    expect_equal(model$solution[names(expected)], expected)
+  }
+})
+
+test_that("mappings are complete and onto before a report uses them", {
+  lines = c(
+    "set destination (first,second);", "coefficient (all,k,destination) weight(k);",
+    'read weight from file hdr header "WGHT";',
+    "variable (change) a;", "variable (change) x;", "equation test x = a;",
+    "postsim (begin);", "set origin (one,two);"
+  )
+  used = c("coefficient report;", 'formula report = weight(route("two"));')
+  input = list(hdr = list(wght = c(3, 5)))
+  for (engine in c("sparse", "legacy")) {
+    partial = c("mapping route from origin to destination;", 'formula route("one") = 1;')
+    finish = 'formula route("two") = 2;'
+    expect_error(
+      solve_from_tablo(c(lines, partial, used, "postsim (end);"),
+                       "a", c("a[]" = 1), engine, input),
+      "MAPPING route is incomplete"
+    )
+    expect_error(
+      solve_from_tablo(c(lines, partial, "postsim (end);"), "a", c("a[]" = 1),
+                       engine, input),
+      "MAPPING route is incomplete"
+    )
+    expect_error(
+      solve_from_tablo(c(lines, "mapping (onto) route from origin to destination;",
+                         "formula (all,k,origin) route(k) = 1;", used, "postsim (end);"),
+                       "a", c("a[]" = 1), engine, input),
+      "MAPPING route does not map onto SET destination"
+    )
+    valid = solve_from_tablo(
+      c(lines, sub("mapping", "mapping (onto)", partial[1L]), partial[2L], finish,
+        used, "postsim (end);"),
+      "a", c("a[]" = 1), engine, input
+    )
+    expect_equal(unname(valid$data$report), 5)
+  }
+})
+
+test_that("mapping indices carry destination labels across subset and nested references", {
+  lines = c(
+    "set parent (one,two,three);", "set destination (two,three);",
+    "subset destination is subset of parent;", "set origin (only);", "set outer (item);",
+    "coefficient (all,k,parent) weight(k);", 'read weight from file hdr header "WGHT";',
+    "mapping route from origin to destination;", 'formula route("only") = 2;',
+    "mapping first from outer to origin;", 'formula first("item") = 1;',
+    "variable (change) a;", "variable (change) x;"
+  )
+  input = list(hdr = list(wght = c(3, 5, 11)))
+  for (engine in c("sparse", "legacy")) {
+    for (vectorized in if (engine == "sparse") c(TRUE, FALSE) else FALSE) {
+      withr::local_options(list(GEModelR.sparse.vectorized = vectorized))
+      for (index in c('route("only")', 'route(first("item"))')) {
+        equation = sprintf("equation test x = weight(%s) * a;", index)
+        model = solve_from_tablo(c(lines, equation), "a", c("a[]" = 1), engine, input)
+        expect_equal(model$solution, c("x[]" = 11))
+      }
+    }
+    invalid = c(lines, "coefficient report;",
+                'formula (initial) report = weight(route("only"));',
+                'formula route("only") = 1;', "equation test x = report * a;")
+    expect_error(load_from_tablo(invalid, "a", engine, input),
+                 "MAPPING route cannot be assigned after use")
+  }
+})
+
+test_that("a set cannot be overwritten after levels have been aligned to it", {
+  base = c(
+    "set zone (west,east);", "coefficient (all,k,zone) weight(k);",
+    'read weight from file hdr header "WGHT";'
+  )
+  tail = c("variable (change)(all,k,zone) a(k);", "variable (change) x;",
+           "equation test x = SUM(k,zone,weight(k)*a(k));")
+  input = list(hdr = list(wght = c(3, 5)))
+  for (engine in c("sparse", "legacy")) {
+    expect_error(load_from_tablo(c(base, "set zone (east,west);", tail), "a", engine, input),
+                 "SET zone cannot be declared more than once")
+    expect_error(load_from_tablo(c(base, "coefficient zone;", tail), "a", engine, input),
+                 "SET zone conflicts with another ordinary declaration")
+    post = c("postsim (begin);", "set detail (one,two);", "set detail (two,one);", "postsim (end);")
+    expect_error(load_from_tablo(c(base, tail, post), "a", engine, input),
+                 "SET detail cannot be declared more than once")
+    assignments = c(
+      FORMULA = "formula (initial) zone = 1;",
+      READ = 'read zone from file hdr header "WGHT";',
+      UPDATE = "update (change) zone = 1;"
+    )
+    for (command in names(assignments)) {
+      expect_error(
+        load_from_tablo(c(base, tail, assignments[[command]]), "a", engine, input),
+        paste(command, "cannot assign SET zone")
+      )
+    }
+    expect_error(
+      load_from_tablo(c(base, tail, 'read a from file hdr header "WGHT";'), "a",
+                      engine, input),
+      "READ cannot assign linear variable a"
+    )
+    model = solve_from_tablo(c(base, "set extra (east,west);", tail), "a",
+                             c('a["east"]' = 2), engine, input)
+    expect_equal(model$solution, c("x[]" = 10))
+  }
+})
+
+test_that("BY_ELEMENTS transfers and restores member identities", {
+  lines = c(
+    "set parent (one,two,three);", "set child (two,three);", "subset child is subset of parent;",
+    "set origin (only);","coefficient (all,k,parent) weight(k);",
+    'read weight from file hdr header "WGHT";',
+    "mapping parent_map from origin to parent;", 'formula parent_map("only") = 2;',
+    "mapping child_map from origin to child;",
+    'formula (by_elements) child_map("only") = (parent_map("only"));',
+    "variable (change) a;", "variable (change) x;",
+    'equation test x = weight(child_map("only")) * a;'
+  )
+  input = list(hdr = list(wght = c(3, 5, 11)))
+  checkpoint = tempfile(fileext = ".rds")
+  invalid = tempfile(fileext = ".rds")
+  on.exit(unlink(c(checkpoint, invalid)))
+  for (engine in c("sparse", "legacy")) {
+    for (vectorized in if (engine == "sparse") c(TRUE, FALSE) else FALSE) {
+      withr::local_options(list(GEModelR.sparse.vectorized = vectorized))
+      model = solve_from_tablo(lines, "a", c("a[]" = 1), engine, input)
+      expect_equal(model$solution, c("x[]" = 5))
+      expect_equal(as.numeric(model$data$child_map), 1)
+      model$saveState(checkpoint)
+      restored = GEModel$new()
+      restored$loadState(checkpoint)
+      expect_identical(restored$data$child_map, model$data$child_map)
+      restored$setShocks(c("a[]" = 2))
+      suppressMessages(restored$solveModel(iter = 1L, steps = 1L, engine = engine))
+      expect_equal(restored$solution, c("x[]" = 10))
+
+      payload = readRDS(checkpoint)
+      storage.mode(payload$levels$child_map) =
+        if (is.integer(payload$levels$child_map)) "double" else "integer"
+      saveRDS(payload, invalid)
+      expect_error(restored$loadState(invalid),
+                   "levels\\$child_map type does not match")
+    }
+  }
+})
+
+test_that("checkpoints restore ordinary formula targets with integer input", {
+  lines = c(
+    "coefficient count;", 'read count from file hdr header "CNT0";',
+    "coefficient (integer) total;", "formula (initial) total = count;",
+    "variable (change) a;", "variable (change) x;", "equation test x = total * a;"
+  )
+  checkpoint = tempfile(fileext = ".rds")
+  on.exit(unlink(checkpoint))
+  for (engine in c("sparse", "legacy")) {
+    for (value in list(3L, 3)) {
+      model = solve_from_tablo(lines, "a", c("a[]" = 2), engine,
+                               list(hdr = list(cnt0 = value)))
+      model$saveState(checkpoint)
+      restored = GEModel$new()
+      restored$loadState(checkpoint)
+      expect_identical(restored$data$total, model$data$total)
+      expect_identical(restored$solution, c("x[]" = 6))
+    }
+  }
+})
+
+test_that("indexed assertions resolve named vectors left by one-dimensional formulas", {
+  lines = c(
+    "set zone (a,b);", "set selected (b);", "subset selected is subset of zone;",
+    "coefficient (all,k,zone) gain(k);", 'read gain from file hdr header "GAIN";',
+    'formula (initial) gain("a") = 2;',
+    'assertion (initial)(all,k,zone: k ne "a") gain(k) eq 5;',
+    "assertion (initial)(all,k,selected) gain(k) eq 5;",
+    "variable (change)(all,k,zone) a(k);", "variable (change) x;",
+    'equation test x = SUM(k,zone,IF(k ne "a",2*gain(k)*a(k))+IF(k eq "a",gain(k)*a(k)));'
+  )
+  input = list(hdr = list(gain = c(99, 5)))
+  shocks = c('a["a"]' = 3, 'a["b"]' = -1)
+  for (engine in c("sparse", "legacy")) {
+    model = solve_from_tablo(lines, "a", shocks, engine, input)
+    expect_equal(model$solution, c("x[]" = -4))
+    wrong = sub("eq 5", "eq 2", lines, fixed = TRUE)
+    expect_error(load_from_tablo(wrong, "a", engine, input), "TABLO assertion.*failed")
+  }
+})
+
+test_that("new partial shocks replace old components in updates and reports", {
+  lines = c(
+    "set zone (west,east);", "coefficient (all,k,zone) stock(k);",
+    'read stock from file hdr header "STOK";',
+    "variable (change)(all,k,zone) a(k);", "variable (change)(all,k,zone) b(k);",
+    "variable (change)(all,k,zone) x(k);",
+    "equation test (all,k,zone) x(k) = a(k) + b(k);",
+    "update (change)(all,k,zone) stock(k) = a(k) + b(k);",
+    "postsim (begin);", "coefficient (all,k,zone) report(k);",
+    "formula (all,k,zone) report(k) = stock(k) + a(k) + b(k);", "postsim (end);"
+  )
+  input = list(hdr = list(stok = c(10, 20)))
+  first = c('a["west"]' = 3, 'b["east"]' = 5)
+  checkpoint = tempfile(fileext = ".rds")
+  on.exit(unlink(checkpoint))
+  for (engine in c("sparse", "legacy")) {
+    for (vectorized in if (engine == "sparse") c(TRUE, FALSE) else FALSE) {
+      withr::local_options(list(GEModelR.sparse.vectorized = vectorized))
+      model = solve_from_tablo(lines, c("a", "b"), first, engine, input)
+      expect_equal(as.numeric(model$data$stock), c(13, 25))
+      model$saveState(checkpoint)
+      restored = GEModel$new()
+      restored$loadState(checkpoint)
+      restored$setShocks(c('a["east"]' = 2))
+      suppressMessages(restored$solveModel(iter = 1L, steps = 1L, engine = engine))
+      expect_equal(as.numeric(restored$solution), c(0, 2))
+      expect_equal(as.numeric(restored$data$stock), c(13, 27))
+      expect_equal(as.numeric(restored$data$report), c(13, 29))
+      restored$setShocks(c('a["east"]' = 0))
+      suppressMessages(restored$solveModel(iter = 1L, steps = 1L, engine = engine))
+      expect_equal(as.numeric(restored$data$stock), c(13, 27))
+      expect_equal(as.numeric(restored$data$report), c(13, 27))
+
+      model$setShocks(NULL)
+      model$variableValues = list(a = array(c(NA_real_, 2), 2,
+                                           list(zone = c("west", "east"))))
+      suppressMessages(model$solveModel(iter = 1L, steps = 1L, engine = engine))
+      expect_equal(as.numeric(model$solution), c(0, 2))
+      expect_equal(as.numeric(model$data$stock), c(13, 27))
+      expect_equal(as.numeric(model$data$report), c(13, 29))
+    }
+  }
+})
+
+test_that("a singleton indexed variable keeps its shock coordinate", {
+  lines = c(
+    "set zone (west);", "variable (change)(all,k,zone) a(k);",
+    "variable (change)(all,k,zone) x(k);", "equation test (all,k,zone) x(k) = 2*a(k);"
+  )
+  for (engine in c("sparse", "legacy")) {
+    model = solve_from_tablo(lines, "a", c('a["west"]' = 2), engine)
+    expect_equal(model$solution, c('x["west"]' = 4))
+
+    model$setShocks(NULL)
+    model$variableValues = list(a = array(-3, 1, list(zone = "west")))
+    suppressMessages(model$solveModel(iter = 1L, steps = 1L, engine = engine))
+    expect_equal(model$solution, c('x["west"]' = -6))
+  }
 })

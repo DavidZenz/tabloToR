@@ -41,7 +41,7 @@ removeFunctions = function(exp) {
   expr
 }
 
-correctFormula = function(formulaText, preserve_assignment = TRUE) {
+correctFormula = function(formulaText, preserve_assignment = TRUE, mappings = NULL) {
   text = normalizeTabloExpression(if (is.character(formulaText)) {
     formulaText
   } else {
@@ -67,7 +67,50 @@ correctFormula = function(formulaText, preserve_assignment = TRUE) {
     )
   }
   expr = normalizeIfCalls(.normalize_tablo_filtered_sums(.tablo_parse_expression(text)))
-  functionToData(expr)
+  expr = functionToData(expr)
+  if (length(mappings)) expr = .tablo_mapping_indices(expr, mappings)
+  expr
+}
+
+.tablo_mapping_element_expr = function(value, mappings) {
+  if (!is.call(value)) return(value)
+  if (identical(value[[1L]], as.name("("))) {
+    value[[2L]] = .tablo_mapping_element_expr(value[[2L]], mappings)
+  } else if (identical(value[[1L]], as.name("[")) && is.name(value[[2L]])) {
+    mapping = mappings[[as.character(value[[2L]])]]
+    if (!is.null(mapping)) {
+      return(call(".tablo_mapping_member", value, as.name(mapping$to)))
+    }
+  }
+  value
+}
+
+.tablo_mapping_indices = function(expr, mappings) {
+  if (!is.call(expr)) return(expr)
+  bracket = identical(expr[[1L]], as.name("["))
+  arguments = if (bracket) seq_along(expr)[-c(1L, 2L)] else seq_along(expr)[-1L]
+  for (i in arguments) {
+    if (identical(expr[[i]], quote(expr = ))) next
+    value = .tablo_mapping_indices(expr[[i]], mappings)
+    if (bracket) value = .tablo_mapping_element_expr(value, mappings)
+    expr[i] = list(value)
+  }
+  expr
+}
+
+.tablo_mapping_member = function(ordinal, destination) {
+  as.character(destination)[ordinal]
+}
+
+.tablo_statement_formula = function(statement, preserve_assignment = TRUE) {
+  expr = correctFormula(statement$parsed$equation, preserve_assignment = preserve_assignment,
+                        mappings = statement$mapping_dependencies)
+  if (statement$class == "formula" && !is.null(statement$mapping) &&
+      length(statement$mapping_dependencies) &&
+      "by_elements" %in% .tablo_qualifiers(statement)) {
+    expr[[3L]] = .tablo_mapping_element_expr(expr[[3L]], statement$mapping_dependencies)
+  }
+  expr
 }
 
 .tablo_sum_filter = function(domain) {
@@ -124,27 +167,18 @@ functionToData = function(exp) {
                 '^',
                 'ifelse',
                 'isin',
-                'setpos')
-  if (length(exp) == 1) {
-    return(exp)
-  } else    if (!(as.character(exp[[1]]) %in% dataNames)) {
-    dataName = exp[[1]]
-    exp[[1]] = as.name('[')
-
-    for (c2 in length(exp):2) {
-      exp[[c2 + 1]] = exp[[c2]]
-    }
-
-    exp[[2]] = dataName
-    return(exp)
+                'setpos',
+                '.tablo_mapping_member')
+  if (!is.call(exp) || length(exp) == 1L) return(exp)
+  if (!(as.character(exp[[1L]]) %in% dataNames)) {
+    exp = as.call(c(list(as.name("[")), as.list(exp)))
   }
-
-  else{
-    for (c1 in 1:length(exp)) {
-      exp[[c1]] = functionToData(exp[[c1]])
+  for (i in seq_along(exp)[-1L]) {
+    if (!identical(exp[[i]], quote(expr = ))) {
+      exp[i] = list(functionToData(exp[[i]]))
     }
-    return(exp)
   }
+  exp
 }
 normalizeIfCalls = function(exp) {
   if (!is.language(exp) || is.name(exp) || length(exp) == 0L) return(exp)

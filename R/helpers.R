@@ -19,7 +19,7 @@ toVector = function(ar, n) {
 
 
 
-  if (length(ar)==1){
+  if (length(ar) == 1L && is.null(dim(ar))) {
     elementNames = c()
   } else{
     dimnames(ar) = Map(function(f)sprintf('"%s"',f), dimnames(ar))

@@ -1,20 +1,26 @@
 .parse_header_read = function(statement) {
   pattern = paste0(
-    "^([a-z][a-z0-9_.]*)(\\s*\\([^)]*\\))?\\s+from\\s+file\\s+",
-    "([a-z][a-z0-9_.]*)\\s+header\\s+\"([^\"]+)\""
+    "^([a-z][a-z0-9_.]*)(\\s*\\([^()]*\\))?\\s+from\\s+file\\s+",
+    "([a-z][a-z0-9_.]*)\\s+header\\b"
   )
   command = trimws(statement$parsed$equation)
-  parts = regmatches(command, regexec(pattern, command, perl = TRUE))[[1L]]
+  match = regexec(pattern, .tablo_mask_literals(command), perl = TRUE)
+  parts = regmatches(command, match)[[1L]]
   if (!length(parts)) return(NULL)
+  suffix = substring(command, nchar(parts[[1L]]) + 1L)
+  header = regmatches(suffix, regexec('^\\s+"([^"]+)"', suffix))[[1L]]
+  if (!length(header)) return(NULL)
   qualifiers = trimws(unlist(statement$parsed$elements, use.names = FALSE))
   optional = grepl("^\\(\\s*ifheaderexists\\s*\\)$", qualifiers)
-  domains = lapply(qualifiers[!optional], sparse_parse_qualifier)
+  by_elements = grepl("^\\(\\s*by_elements\\s*\\)$", qualifiers)
+  domains = lapply(qualifiers[!optional & !by_elements], sparse_parse_qualifier)
   indices = if (nzchar(parts[[3L]])) {
     as.list(str2lang(paste0(parts[[2L]], parts[[3L]])))[-1L]
   } else list()
   list(optional = any(optional), target = parts[[2L]], file = parts[[4L]],
-       header = parts[[5L]], indices = indices, domains = domains,
-       integer = isTRUE(statement$integer_coefficient))
+       header = header[[2L]], indices = indices, domains = domains,
+       integer = isTRUE(statement$integer_coefficient), mapping = statement$mapping,
+       by_elements = any(by_elements))
 }
 
 .tablo_shared_axis_names = function(source, target) {
@@ -112,9 +118,17 @@
   values
 }
 
+.tablo_file_header = function(file, header, bindings) {
+  input = get0(file, envir = bindings, inherits = FALSE)
+  if (sum(names(input) == header, na.rm = TRUE) > 1L) {
+    stop(sprintf('TABLO file %s has duplicate header "%s"', file, header),
+         call. = FALSE)
+  }
+  input[[header]]
+}
+
 .tablo_read_coefficient = function(target, read, bindings, previous = NULL) {
-  input = get0(read$file, envir = bindings, inherits = FALSE)
-  values = input[[read$header]]
+  values = .tablo_file_header(read$file, read$header, bindings)
   if (read$optional && is.null(values)) return(target)
 
   selection = target
@@ -184,9 +198,25 @@
   if (is.null(previous)) {
     values = .tablo_header_values(selection, values, read$target,
                                  read$file, read$header)
-    if (isTRUE(read$integer) && (!is.numeric(values) ||
-        any(is.infinite(values) | values != trunc(values), na.rm = TRUE))) {
-      stop(sprintf('READ %s from file %s header "%s" requires integer values',
+    numeric_values = is.numeric(values) && !is.complex(values)
+    if (!is.null(read$mapping)) {
+      if ((read$by_elements && !is.character(values)) ||
+          (!read$by_elements && !numeric_values)) {
+        stop(sprintf("TABLO READ of MAPPING %s requires %s values", read$target,
+                     if (read$by_elements) "character" else "numeric"), call. = FALSE)
+      }
+      values = .tablo_mapping_values(
+        values, get0(read$mapping$to, envir = bindings, inherits = FALSE), read$mapping
+      )
+    } else if (read$by_elements) {
+      stop("TABLO READ (BY_ELEMENTS) requires a MAPPING target", call. = FALSE)
+    } else if (isTRUE(read$integer)) {
+      if (!numeric_values || any(is.infinite(values) | values != trunc(values), na.rm = TRUE)) {
+        stop(sprintf('READ %s from file %s header "%s" requires integer values',
+                     read$target, read$file, read$header), call. = FALSE)
+      }
+    } else if (!numeric_values) {
+      stop(sprintf('READ %s from file %s header "%s" requires numeric values',
                    read$target, read$file, read$header), call. = FALSE)
     }
   } else if (length(positions)) {

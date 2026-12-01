@@ -1,10 +1,11 @@
 .tablo_read_set = function(set, file, header, bindings) {
-  values = get0(file, envir = bindings, inherits = FALSE)[[header]]
+  values = .tablo_file_header(file, header, bindings)
   if (is.null(values)) {
     stop(sprintf('SET %s from file %s header "%s" is missing',
                  set, file, header), call. = FALSE)
   }
-  .tablo_unique_set_members(values, set)
+  labels = tolower(as.character(values))
+  .tablo_unique_set_members(labels, set)
 }
 
 .tablo_unique_set_members = function(values, set) {
@@ -54,7 +55,8 @@ processSetStatement = function(s) {
     domain = sparse_parse_qualifier(conditional[[3L]])
     label = as.name(domain$index)
     set = as.name(domain$set)
-    predicate = correctFormula(domain$predicate, preserve_assignment = FALSE)
+    predicate = correctFormula(domain$predicate, preserve_assignment = FALSE,
+                               mappings = s$mapping_dependencies)
     predicate = sumToMap(predicate, setNames(list(set), domain$index))
     predicate = call(".tablo_condition", predicate, paste("Set", name))
     select = as.call(list(as.name("function"), as.pairlist(setNames(

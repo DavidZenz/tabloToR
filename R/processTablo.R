@@ -8,7 +8,7 @@ processTablo = function(tablo) {
 
   generator = generateSkeleton(Filter(
     function(f)
-      f$class %in% c('set', 'coefficient', 'read', 'formula', 'assertion') &&
+      f$class %in% c('set', 'coefficient', 'mapping', 'read', 'formula', 'assertion') &&
         !isTRUE(f$postsim),
     statements
   ))
@@ -31,7 +31,7 @@ processTablo = function(tablo) {
       (f$class == "update" && !isTRUE(f$postsim)) ||
       (f$class == "read" && isTRUE(f$step_reload)) ||
       (isTRUE(f$postsim) &&
-       f$class %in% c("set", "coefficient", "read")), statements))
+       f$class %in% c("set", "coefficient", "mapping", "read")), statements))
 
   return(
     list(

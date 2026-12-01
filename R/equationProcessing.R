@@ -72,7 +72,7 @@ generateEquationCoefficients = function(equationStatements) {
   toRet = list()
   for (s in equationStatements) {
     # Get the formula for each variable
-    frm = correctFormula(s$parsed$equation)
+    frm = .tablo_statement_formula(s)
 
     variables = unlistVarCoef(getVarCoef(frm))
 
@@ -126,7 +126,7 @@ generateEquationCoefficients = function(equationStatements) {
             "sprintf('%s[%s]',%s)",
             deparse1(v$varname),
             paste(rep('\"%s\"', length(v$indices)), collapse = ','),
-            paste(unlist(v$indices), collapse = ',')
+            paste(vapply(v$indices, deparse1, ""), collapse = ',')
           ),
           sprintf(
             '"%s[%s]"',
