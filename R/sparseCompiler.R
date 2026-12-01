@@ -358,11 +358,17 @@ sparse_terms_from_expr = function(expr,
 }
 
 sparse_compile_spec = function(statements) {
+  for (statement in statements) {
+    if (isTRUE(statement$postsim) &&
+        statement$class %in% c("variable", "equation", "update", "formula_default")) {
+      stop(sprintf("TABLO %s is not allowed in PostSim",
+                   toupper(statement$class)), call. = FALSE)
+    }
+  }
   variable_statements = Filter(function(s) s$class == "variable", statements)
   equation_statements = Filter(function(s) s$class == "equation", statements)
   update_ids = which(vapply(statements, function(s) {
-    s$class %in% c("update", "formula") &&
-      !(s$class == "update" && isTRUE(s$postsim))
+    s$class %in% c("update", "formula")
   }, logical(1)))
   assertion_ids = which(vapply(statements, function(s) s$class == "assertion",
                                logical(1)))
@@ -502,6 +508,10 @@ sparse_compile_spec = function(statements) {
     target = tryCatch(sparse_parse_ref(formula[[2]]),
                       error = function(e) NULL)
     if (is.null(target)) next
+    if (!isTRUE(s$postsim) && target$name %in% variable_names) {
+      stop(sprintf("TABLO %s cannot assign linear variable %s",
+                   toupper(s$class), target$name), call. = FALSE)
+    }
     rhs = formula[[3]]
     if (s$class == "update") {
       locked = locked_coefficients[[target$name]]
@@ -656,10 +666,17 @@ sparse_compile_spec = function(statements) {
   ordinary_mappings = unlist(lapply(statements, function(statement) {
     if (!isTRUE(statement$postsim)) .tablo_parse_mapping(statement)$name
   }), use.names = FALSE)
+  ordinary_sets = vapply(Filter(function(statement) {
+    statement$class == "set" && !isTRUE(statement$postsim)
+  }, statements), function(statement) {
+    command = statement$parsed$equation
+    sub("^([a-z][a-z0-9_.]*).*$", "\\1", command)
+  }, "")
   post_sets = vapply(Filter(function(action) action$class == "set",
                             post_declarations), function(action) action$field, "")
   post_fields = unique(vapply(post_declarations, function(action) action$field, ""))
-  collisions = intersect(post_fields, c(names(equation_ranks), ordinary_mappings))
+  collisions = intersect(post_fields, c(names(equation_ranks), ordinary_sets,
+                                        ordinary_mappings))
   if (length(collisions)) {
     stop(sprintf("TABLO PostSim declaration cannot reuse ordinary field %s",
                  collisions[[1L]]), call. = FALSE)

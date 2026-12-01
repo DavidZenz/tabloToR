@@ -1587,3 +1587,68 @@ test_that("SparseM compatibility preserves irregular sparse row entries", {
                                 backend = "SparseM", reduction = "off"),
                "SparseM.*requires a symmetric positive-definite coefficient matrix")
 })
+
+test_that("linear variables cannot be targets of ordinary assignments", {
+  lines = c("variable (change) a;", "variable (change) x;", "equation test x = a;",
+            "coefficient stock;", "formula (initial) stock = 2;")
+  for (engine in c("sparse", "legacy")) {
+    for (statement in c("formula (initial) a = 99;", "formula (always) x = 99;",
+                        "update (change) x = a;")) {
+      expect_error(load_from_tablo(c(lines, statement), "a", engine),
+                   "cannot assign linear variable")
+    }
+    valid = c(lines, "update (change) stock = x;", "postsim (begin);",
+              "coefficient report;", "formula report = x;", "postsim (end);")
+    model = solve_from_tablo(valid, "a", c("a[]" = 3), engine)
+    expect_equal(model$data$stock, 5)
+    expect_equal(model$data$report, 3)
+  }
+})
+
+test_that("PostSim statements preserve the ordinary declaration namespace", {
+  lines = c("set zone (west,east);", "variable (change)(all,k,zone) a(k);",
+            "variable (change) x;", "equation test x = sum(k,zone,a(k));",
+            "coefficient stock;", "formula (initial) stock = 2;", "postsim (begin);")
+  forbidden = c("update (change) stock = x;", "equation extra x = x;",
+                "variable (change) extra;")
+  for (engine in c("sparse", "legacy")) {
+    for (statement in c("set zone (east,west);", "coefficient zone;",
+                        "mapping zone from zone to zone;")) {
+      expect_error(load_from_tablo(c(lines, statement, "postsim (end);"), "a", engine),
+                   "PostSim declaration cannot reuse ordinary field zone")
+    }
+    for (statement in forbidden) {
+      expect_error(load_from_tablo(c(lines, statement, "postsim (end);"), "a", engine),
+                   "not allowed in PostSim")
+    }
+    valid = c(lines, "set selected (east);",
+              "coefficient report;", 'formula report = a("east");', "postsim (end);")
+    model = solve_from_tablo(valid, "a", c('a["east"]' = 3), engine)
+    expect_equal(unname(model$data$report), 3)
+    expect_equal(model$data$zone, c("west", "east"))
+  }
+})
+
+test_that("variable component order follows the declaration indices", {
+  variables = c(
+    "variable (change)(all,d,dst)(all,o,orig) a(o,d);",
+    "variable (change)(all,o,orig)(all,d,dst) x(d,o);"
+  )
+  lines = c(
+    "set orig (west,east);", "set dst (one,two,three);", variables,
+    "coefficient (all,d,dst)(all,o,orig) weight(o,d);",
+    'read weight from file hdr header "WGHT";',
+    "equation test (all,o,orig)(all,d,dst) x(d,o) = weight(o,d) * a(o,d);"
+  )
+  input = list(hdr = list(wght = matrix(c(11, 12, 21, 22, 31, 32), 2L, 3L)))
+  shocks = c('a["west","three"]' = 2, 'a["east","one"]' = 3)
+  expected = c('x["three","west"]' = 62, 'x["one","east"]' = 36)
+  for (engine in c("sparse", "legacy")) {
+    for (vectorized in if (engine == "sparse") c(TRUE, FALSE) else FALSE) {
+      withr::local_options(list(GEModelR.sparse.vectorized = vectorized))
+      model = solve_from_tablo(lines, "a", shocks, engine, input)
+      expect_equal(model$solution[names(expected)], expected)
+      expect_equal(sum(abs(model$solution)), sum(expected))
+    }
+  }
+})
