@@ -25,7 +25,7 @@ install.packages(
 )
 ```
 
-Check the [R-universe package page](https://davidzenz.r-universe.dev/GEModelR)
+Check the [R-universe build metadata](https://davidzenz.r-universe.dev/api/packages/GEModelR)
 for current platform build availability. To build the current source from
 GitHub, install `remotes` and use:
 
