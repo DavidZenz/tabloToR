@@ -217,3 +217,17 @@ test_that("legacy checkpoints retain an inferred whole-variable closure", {
   solve_three_region_once(n, "legacy")
   expect_equal(n$solution, m$solution)
 })
+
+test_that("a batch of interleaved shocks updates each mixed array by position", {
+  m = make_three_region_model("sparse")
+  m$swapClosure(c("tax[north]", "tax[east]"), c("q[north]", "q[east]"))
+  m$setShocks(c("q[east]" = 8, "tax[south]" = 2, "q[north]" = 4,
+                "Q[3]" = -2))
+  solve_three_region_once(m)
+  expect_equal(as.numeric(m$sparseState$data$tax), c(4, 2, 3))
+  expect_equal(as.numeric(m$sparseState$data$q), c(4, 3, 6))
+  m$setShocks(c("q[north]" = 1))
+  solve_three_region_once(m)
+  expect_equal(as.numeric(m$sparseState$data$tax), c(1, 0, 0))
+  expect_equal(as.numeric(m$sparseState$data$q), c(1, 0, 0))
+})

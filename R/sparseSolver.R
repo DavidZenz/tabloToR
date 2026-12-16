@@ -2742,32 +2742,28 @@ sparse_apply_solution = function(state, index, solution) {
   invisible(NULL)
 }
 
-sparse_set_global_value = function(state, index, global_position, value) {
-  for (variable in index$variables) {
-    if (global_position < variable$global_start ||
-        global_position > variable$global_end) next
-    local = global_position - variable$global_start + 1L
-    data = sparse_state_data(state)
-    array = data[[variable$name]]
-    if (!is.null(array)) {
-      array[[local]] = value
-      data[[variable$name]] = array
-      if (is.environment(state)) state$data = data
-    }
-    return(invisible(NULL))
-  }
-  stop(sprintf("Unknown global variable position %s", global_position),
-       call. = FALSE)
-}
-
 sparse_apply_shocks = function(state, index, shocks) {
-  if (length(shocks$positions)) {
-    for (i in seq_along(shocks$positions)) {
-      sparse_set_global_value(
-        state, index, shocks$positions[[i]], shocks$values[[i]]
-      )
-    }
+  positions = shocks$positions
+  if (!length(positions)) return(invisible(NULL))
+  # A tariff scenario may change thousands of cells in one large array.
+  # Resolve owners once and copy each affected array at most once.
+  variables = index$variables
+  starts = vapply(variables, function(v) v$global_start, numeric(1))
+  ids = findInterval(positions, starts)
+  if (anyNA(ids) || any(ids == 0L) ||
+      any(positions > variables[[length(variables)]]$global_end)) {
+    stop("Unknown global variable position in shocks", call. = FALSE)
   }
+  data = sparse_state_data(state)
+  for (group in split(seq_along(ids), ids)) {
+    variable = variables[[ids[group[1L]]]]
+    values = data[[variable$name]]
+    if (is.null(values)) next
+    local = positions[group] - variable$global_start + 1L
+    values[local] = shocks$values[group]
+    data[[variable$name]] = values
+  }
+  if (is.environment(state)) state$data = data
   invisible(NULL)
 }
 
