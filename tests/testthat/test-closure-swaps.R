@@ -231,3 +231,57 @@ test_that("a batch of interleaved shocks updates each mixed array by position", 
   expect_equal(as.numeric(m$sparseState$data$tax), c(1, 0, 0))
   expect_equal(as.numeric(m$sparseState$data$q), c(1, 0, 0))
 })
+
+test_that("a labelled direct shock blocks the right swap after reordering", {
+  for (engine in c("sparse", "legacy")) {
+    m = make_three_region_model(engine)
+    m$variableValues = list(TAX = c(East = 3, north = 0, south = 0))
+    expect_error(m$swapClosure("tax[east]", "q[east]"), "nonzero")
+    m$variableValues = list(tax = c(0, 0, 0))
+    m$swapClosure("tax[EAST]", "q[eAsT]")
+    m$variableValues = list(q = c(east = 6, north = 0, south = 0),
+                            tax = c(east = 0, north = 5, south = 7))
+    solve_three_region_once(m, engine)
+    expect_equal(unname(m$solution[c('q["north"]', 'q["south"]', 'tax["east"]')]),
+                 c(5, 10.5, 3))
+    file = withr::local_tempfile()
+    m$saveState(file)
+    n = GEModel$new()
+    n$loadState(file)
+    solve_three_region_once(n, engine)
+    expect_equal(n$solution, m$solution)
+    for (x in list(c(bad = 1), c(north = 1, NORTH = 2), 1:4)) {
+      m$variableValues = list(tax = x)
+      expect_error(m$saveState(file), "variableValues")
+    }
+    m$variableValues = list(tax = c(NaN, 0, 0))
+    expect_error(m$saveState(file), "finite")
+    m$variableValues = list(unknown = 3)
+    expect_error(m$saveState(file), "variableValues")
+  }
+})
+
+test_that("direct arrays map every axis before applying a coordinate closure", {
+  path = withr::local_tempfile(fileext = ".tab")
+  writeLines(c(
+    "Set good (a,b);", "Set reg (east,west);",
+    "Variable (change)(all,g,good)(all,r,reg) tax(g,r);",
+    "Variable (change)(all,g,good)(all,r,reg) q(g,r);",
+    "Equation output (all,g,good)(all,r,reg) q(g,r) = 2 * tax(g,r);"
+  ), path)
+  for (engine in c("sparse", "legacy")) {
+    m = GEModel$new()
+    m$loadTablo(path)
+    m$setClosure("tax")
+    m$loadData(list(), engine)
+    m$swapClosure("tax[a,east]", "q[a,east]")
+    axes = list(good = c("b", "a"), reg = c("west", "east"))
+    m$variableValues = list(tax = array(c(1, 2, 3, 0), c(2, 2), axes),
+                            q = array(c(0, 0, 0, 8), c(2, 2), axes))
+    m$solveModel(iter = 1, steps = 1, engine = engine)
+    expect_equal(as.numeric(m$data$tax), c(4, 3, 2, 1))
+    expect_equal(as.numeric(m$data$q), c(8, 6, 4, 2))
+    m$variableValues = list(tax = t(m$variableValues$tax))
+    expect_error(m$saveState(withr::local_tempfile()), "variableValues")
+  }
+})

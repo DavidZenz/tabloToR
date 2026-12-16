@@ -1063,13 +1063,9 @@ legacy_apply_labeled_values = function(data, values) {
 
 .legacy_shock_input = function(model) {
   if (length(model$explicitShocks)) return(model$explicitShocks)
-  if (length(model$.closureSwaps)) {
-    return(sparse_shocks_from_variable_values(model, .closure_index(model)))
-  }
-  pieces = lapply(names(model$variableValues), function(name) {
-    toVector(model$variableValues[[name]], name)
-  })
-  sparse_normalize_shocks(do.call(c, pieces))
+  sparse_shocks_from_variable_values(
+    model, .closure_index(model), infer_legacy = !length(model$.closureSwaps)
+  )
 }
 
 legacy_resolve_shocks = function(model) {
@@ -1296,6 +1292,9 @@ sparse_global_for_ref = function(ref, state, bindings, index) {
       } else NA_integer_
     } else {
       positions[[d]] = match(as.character(value), set$values)
+      if (is.na(positions[[d]]) && length(ref$positions)) {
+        positions[[d]] = match(tolower(as.character(value)), tolower(set$values))
+      }
     }
     if (is.na(positions[[d]])) {
       stop(sprintf("Cannot resolve index %s of %s",
@@ -1382,28 +1381,76 @@ sparse_endogenous_labels = function(index) {
   labels
 }
 
-sparse_shocks_from_variable_values = function(model, index) {
+# Direct input can be a short positional vector or an array with labelled
+# axes in a different order. Translate just the nonzero positions, without
+# materializing a full second array for a large bilateral variable.
+.direct_shock_positions = function(value, variable, index, nonzero) {
+  fail = function() stop("Incompatible variableValues indices for ",
+                         variable$name, call. = FALSE)
+  shape = dim(value)
+  labels = dimnames(value)
+  if (is.null(shape)) {
+    if (length(value) > variable$n) fail()
+    if (is.null(names(value)) || !length(variable$sets)) return(nonzero)
+    shape = length(value)
+    labels = list(names(value))
+  }
+  if (length(shape) != length(variable$sets) || any(shape > variable$lengths)) fail()
+  source = tolower(names(labels))
+  shared = .tablo_shared_axis_names(source, variable$sets)
+  if (any(match(shared, source) != match(shared, variable$sets))) fail()
+
+  coords = arrayInd(nonzero, shape)
+  position = 1L
+  stride = 1L
+  for (axis in seq_along(shape)) {
+    members = labels[[axis]]
+    local = coords[, axis]
+    if (!is.null(members)) {
+      expected = index$sets[[variable$sets[axis]]]$values
+      mapping = match(tolower(members), tolower(expected))
+      if (anyNA(mapping) || anyDuplicated(mapping)) fail()
+      local = mapping[local]
+    }
+    position = position + (local - 1L) * stride
+    stride = stride * variable$lengths[axis]
+  }
+  position
+}
+
+sparse_shocks_from_variable_values = function(model, index, infer_legacy = FALSE) {
   values_list = model$variableValues
   if (is.null(values_list) || !length(values_list)) {
     return(sparse_normalize_shocks(NULL))
   }
+  names(values_list) = tolower(names(values_list))
+  if (anyDuplicated(names(values_list)) ||
+      any(!names(values_list) %in% names(index$variable_by_name))) {
+    stop("Unknown or duplicated variableValues variable", call. = FALSE)
+  }
   labels = character()
   values = numeric()
   for (variable in index$variables) {
-    if (!isTRUE(variable$exogenous) && !length(variable$exceptions)) next
+    if (!infer_legacy && !isTRUE(variable$exogenous) && !length(variable$exceptions)) next
     array = values_list[[variable$name]]
     if (is.null(array)) next
     flat = as.numeric(array)
-    positions = which(!is.na(flat) & flat != 0)
+    if (any(is.nan(flat) | is.infinite(flat))) {
+      stop("Shock values must be finite numbers or NA", call. = FALSE)
+    }
+    nonzero = which(!is.na(flat) & flat != 0)
+    if (!length(nonzero)) next
+    positions = .direct_shock_positions(array, variable, index, nonzero)
     if (length(variable$exceptions)) {
-      positions = positions[.closure_is_exogenous(variable,
-        variable$global_start + positions - 1L)]
+      keep = .closure_is_exogenous(variable, variable$global_start + positions - 1L)
+      positions = positions[keep]
+      nonzero = nonzero[keep]
     }
     if (!length(positions)) next
     labels = c(labels, vapply(positions, function(local) {
       sparse_variable_label(variable, local, index)
     }, character(1)))
-    values = c(values, flat[positions])
+    values = c(values, flat[nonzero])
   }
   sparse_normalize_shocks(setNames(values, labels))
 }

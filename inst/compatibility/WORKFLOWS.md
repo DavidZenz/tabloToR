@@ -38,8 +38,11 @@ their declared arity.
 A later solve without a replacement reuses the retained public source. Calling
 `setShocks()` with only implicit values, or replacing `variableValues` with an
 empty list, clears that source. Current sparse-state levels are never inferred as
-new shocks. Subassignment into a missing `variableValues` element creates partial
-positional input and is not equivalent to assigning a complete indexed element.
+new shocks. Named one-dimensional vectors and labelled array axes are
+matched to the declared set members before applying a swap or a shock.
+Duplicated or unknown members are invalid. An unnamed vector uses TABLO
+storage order, including a short vector created by positional subassignment
+into a missing `variableValues` element.
 
 ## Output and state rule (D-04)
 
