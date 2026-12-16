@@ -1,5 +1,9 @@
 # GTAP scenario validation
 
+See the [implementation audit](GTAP-AUDIT.md) for the revised solver,
+additional model sizes, corrected memory estimates and current test results.
+The measurements on this page describe the initial implementation.
+
 The development package at `36a9742` was tested on Linux with R 4.3.0
 and Matrix 1.6-5. The comparison used an external GTAP v7 TABLO file
 and the balanced synthetic data from `tests/testthat/helper-gtap.R`.
@@ -84,6 +88,11 @@ assembly paths, position caching and restarts. Pass a positive trial
 count as the only argument for a longer run.
 
 ## Economic and integration checks
+
+With the revised package installed and `GEMODELR_GTAP_V7_TAB` set, run
+`Rscript --vanilla benchmarks/validate_gtap_backends.R 2` for 108 solves
+across four backends on synthetic flows. Use `1` for a serial build.
+To run the corresponding package tests from source, use the following command.
 
 ```sh
 Rscript --vanilla -e 'testthat::test_local(filter = "closure-swaps|^gtap$|sparse-scenarios")'

@@ -1975,6 +1975,14 @@
       "reason": "Development benchmark scratch/prototype; not part of the supported public runner"
     },
     {
+      "path": "benchmarks/GTAP-AUDIT.md",
+      "reason": "Development audit results and internal review findings"
+    },
+    {
+      "path": "benchmarks/GTAP-SCENARIOS.md",
+      "reason": "Internal GTAP scenario benchmarks and reproduction notes"
+    },
+    {
       "path": "benchmarks/GTAP12A_CPP_RESULTS.md",
       "reason": "Raw benchmark measurements, solutions, repair evidence, or internal optimization notes"
     },
@@ -1983,8 +1991,20 @@
       "reason": "Raw benchmark measurements, solutions, repair evidence, or internal optimization notes"
     },
     {
+      "path": "benchmarks/benchmark_gtap_operations.R",
+      "reason": "Development benchmark for GTAP solver and assembly operations"
+    },
+    {
+      "path": "benchmarks/benchmark_optimization.R",
+      "reason": "Development benchmark for native solver kernels"
+    },
+    {
       "path": "benchmarks/benchmark_repairs.R",
       "reason": "Raw benchmark measurements, solutions, repair evidence, or internal optimization notes"
+    },
+    {
+      "path": "benchmarks/check_gtap_operations.R",
+      "reason": "Development performance and correctness checks for GTAP benchmarks"
     },
     {
       "path": "benchmarks/check_repair_tests.R",
@@ -2029,6 +2049,18 @@
     {
       "path": "benchmarks/sparse-schur-prototype.R",
       "reason": "Development benchmark scratch/prototype; not part of the supported public runner"
+    },
+    {
+      "path": "benchmarks/validate_closure_swaps.R",
+      "reason": "Development stress test against a dense solver"
+    },
+    {
+      "path": "benchmarks/validate_gtap_backends.R",
+      "reason": "Development comparison using an external GTAP model"
+    },
+    {
+      "path": "benchmarks/validate_gtap_scenarios.R",
+      "reason": "Development checks for local GTAP databases"
     },
     {
       "path": "docs/migration/PHASE03-EVIDENCE-LIFECYCLE.md",
