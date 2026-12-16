@@ -462,6 +462,7 @@ GEModel = setRefClass(
       .postsimRecord <<- list()
       lastDiagnostics <<- list()
     },
+    gtap = function() .gtap_helpers(.self),
     swapClosure = function(makeEndogenous, makeExogenous) {
       .closure_swap(.self, makeEndogenous, makeExogenous)
     },

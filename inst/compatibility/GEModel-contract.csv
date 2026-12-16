@@ -195,6 +195,7 @@
 "field","variables","compatibility-only","character","","","model-state","portable-logical-state",FALSE,FALSE,TRUE,"declared-reference-class-field"
 "field","variableValues","supported","list","","","legacy-shock-input","portable-logical-state",TRUE,FALSE,TRUE,"declared-reference-class-field"
 "field",".closureSwaps","internal","list","","","model-state","portable-logical-state",TRUE,FALSE,TRUE,"coordinate-closure-exceptions"
+"method","gtap","supported","function","","=","gtap-helpers","not-applicable",TRUE,FALSE,TRUE,"declared-reference-class-method"
 "method","swapClosure","supported","function","makeEndogenous,makeExogenous","makeEndogenous=<required>;makeExogenous=<required>","closure-state","not-applicable",TRUE,FALSE,TRUE,"declared-reference-class-method"
 "field",".postsimRecord","internal","list","","","accepted-numerical-state-and-immutable-post-inputs","excluded-derived-runtime",FALSE,FALSE,TRUE,"retryable-postsim-record-cleared-after-complete-publication"
 "method","estimateMemory","supported","function","engine,postsim","engine=c(""legacy"", ""sparse"");postsim=TRUE","memory-estimate-list","not-applicable",TRUE,TRUE,TRUE,"declared-reference-class-method"
