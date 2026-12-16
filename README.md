@@ -116,6 +116,24 @@ published work. `citation("GEModelR")` returns the recommended package and
 predecessor citations. These citation and disclosure requests do not add
 conditions to the GPL license.
 
+<details>
+<summary>Source attribution for the parser and solvers</summary>
+
+The package credits cover the original TABLO workflow and its subsequent
+extensions. The same source references appear in `DESCRIPTION`, `NEWS.md`
+and the package citation file.
+
+| Component | Source reference |
+| --- | --- |
+| TABLO parser | `R/processTablo.R::processTablo` |
+| Model loading | `R/GEModel.R::GEModel$loadTablo` |
+| Simulation | `R/GEModel.R::GEModel$solveModel` |
+| Sparse compiler | `R/sparseCompiler.R::sparse_compile_spec` |
+| Sparse solver | `R/sparseSolver.R::sparse_solve_model` |
+| Native Schur calculation | `src/sparse-schur.cpp::GEModelR_schur_accumulate_global` |
+
+</details>
+
 Report bugs and request features in the
 [GEModelR issue tracker](https://github.com/DavidZenz/GEModelR/issues). For
 private security reports, contact the maintainer listed in `DESCRIPTION`.
