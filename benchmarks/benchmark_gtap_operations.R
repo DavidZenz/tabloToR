@@ -59,7 +59,7 @@ times = vapply(1:3, function(i) {
   stopifnot(identical(x, y))
   unname(t)
 }, numeric(1))
-residual = if (length(x) == nrow(A)) {
+residual = if (startsWith(mode, "lu") || startsWith(mode, "structured")) {
   sparse_true_residual(A, x, b)$relative_l2
 } else 0
 peak = grep("^VmHWM", readLines("/proc/self/status"), value = TRUE)

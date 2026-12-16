@@ -22,6 +22,7 @@ done
 for mode in lu3 lu2 uncached cached
 do
   Rscript --vanilla benchmarks/benchmark_gtap_operations.R 16 6 "$mode" "$results"
+  Rscript --vanilla benchmarks/benchmark_gtap_operations.R 19 5 "$mode" "$results"
   Rscript --vanilla benchmarks/benchmark_gtap_operations.R 23 4 "$mode" "$results"
 done
 for mode in lu1-swap structured-swap
@@ -31,7 +32,9 @@ done
 Rscript --vanilla benchmarks/check_gtap_operations.R "$results"
 ```
 
-The gate compares emitted systems, column order, input and implementation
+The current gate adds a 19 × 5 holdout to the two original sizes and
+rejects incomplete or mislabeled runs. It compares emitted systems,
+column order, input and implementation
 fingerprints, versions and thread settings. Each measurement uses a fresh
 process per configuration, one warm-up and three timed calls. Times exclude
 parsing, model loading and updates. LU and structured times include linear
@@ -72,16 +75,25 @@ The shared host was also running validation jobs.
 These are component comparisons. They do not measure an end-to-end speedup
 or establish agreement with GEMPACK.
 
+## Data-free closure check
+
+Run `Rscript --vanilla benchmarks/validate_closure_swaps.R` to compare
+120 seeded batches of scalar, regional and bilateral swaps against an
+independent dense solve. The script exercises both engines, two sparse
+assembly paths, position caching and restarts. Pass a positive trial
+count as the only argument for a longer run.
+
 ## Economic and integration checks
 
 ```sh
 Rscript --vanilla -e 'testthat::test_local(filter = "closure-swaps|^gtap$|sparse-scenarios")'
 ```
 
-The two external-model tests skip when the TABLO path is absent. With the
+The external-model tests skip when the TABLO path is absent. With the
 model available they exercise zero shock, price homogeneity, real GDP,
-tariff incidence, Walras slack, updated input reload and three closure
-swaps on Matrix, StructuredSchur and StructuredSchurFGMRES. The three
+tariff incidence, Walras slack, updated input reload and individual and mixed closure
+swaps on Matrix, StructuredSchur and StructuredSchurFGMRES. The cross-block
+cases include StructuredSchurFGMRESCpp and a compact checkpoint restore. The three
 guides were executed with the small synthetic economy. The quota target
 of −5% gave a 2.058515 percentage-point increase from a zero tariff.
 Solving directly for the tariff power gave the same numerical value.
