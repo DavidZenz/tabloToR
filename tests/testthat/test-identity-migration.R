@@ -237,7 +237,10 @@ test_that("current documentation and compatibility surfaces use GEModelR", {
   expect_match(citation, "tabloToR upstream source baseline", fixed = TRUE)
   expect_match(manifest, "Current package identity: `GEModelR`", fixed = TRUE)
 
-  expect_identical(nrow(contract), 234L)
+  expect_identical(nrow(contract), 237L)
+  expect_identical(contract$serialization[contract$kind == "field" &
+                                          contract$name == ".closureSwaps"],
+                   "portable-logical-state")
   expect_identical(sum(contract$kind == "export"), 171L)
   expect_true(all(c(
     "GEModelR_eliminate_blocks", "GEModelR_reconstruct_blocks"
@@ -247,8 +250,11 @@ test_that("current documentation and compatibility surfaces use GEModelR", {
   ) %in% contract$name))
 
   methods = contract[contract$kind == "method", c("name", "signature")]
+  expect_identical(methods$signature[methods$name == "swapClosure"],
+                   "makeEndogenous,makeExogenous")
+  expect_identical(methods$signature[methods$name == "gtap"], "")
   expect_identical(methods$name, c(
-    "estimateMemory", "generateSolution", "loadData", "loadTablo",
+    "gtap", "swapClosure", "estimateMemory", "generateSolution", "loadData", "loadTablo",
     "setClosure", "setMemoryBudget", "setShocks", "solveModel",
     "retryPostsim", "saveState", "loadState"
   ))

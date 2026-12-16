@@ -1,4 +1,3 @@
-<!-- generated-by: gsd-doc-writer -->
 # GEModelR
 
 GEModelR parses GEMPACK-style TABLO models and solves them in R. Its sparse
@@ -7,9 +6,13 @@ workloads. The established `GEModel` API remains compatible with the legacy
 in-memory engine for smaller workloads, but that engine is not a practical path
 for solving the whole GTAP model and data.
 
-The package is licensed under GPL-3.0-or-later. It builds on the reviewed
-public-domain/CC0 `tabloToR` baseline authored by Maros Ivanic; David Zenz
-maintains GEModelR and authored its sparse and native solver work.
+GEModelR is licensed under GPL-3.0-or-later. David Zenz maintains the package
+and developed its sparse and native solvers. The reviewed public-domain/CC0
+[tabloToR baseline](https://github.com/mivanic/tabloToR/tree/7e063c65a19713857ed13023f8b77dad45b15c90)
+was written by Maros Ivanic. See the [dependency license audit](inst/compatibility/DEPENDENCY-LICENSE-AUDIT.md).
+
+Public release remains pending for the indexed closure swaps and GTAP
+helpers in this development version. Use this checkout to try them locally.
 
 ## Install
 
@@ -43,6 +46,9 @@ and [current GitHub Actions checks](https://github.com/DavidZenz/GEModelR/action
 for compatibility details.
 
 ## Start here
+
+Create a model with `model = GEModelR::GEModel$new()`. The package exports
+`GEModel` and provides optional GTAP helpers through `model$gtap()`.
 
 The [first-simulation guide](vignettes/first-simulation.Rmd) is the quickest
 way to try GEModelR. It creates a small model and input arrays locally, so it
@@ -87,7 +93,7 @@ package-wide or end-to-end GTAP speedups.
 ## Guides
 
 - [Run a first simulation](vignettes/first-simulation.Rmd) with a self-contained fixture.
-- [Migrate from `tabloToR`](vignettes/legacy-to-sparse.Rmd) and read the detailed [migration reference](MIGRATION.md).
+- [Migrate from `tabloToR`](MIGRATION.md) and [adapt a legacy `tabloToR` workflow to the sparse engine](vignettes/legacy-to-sparse.Rmd).
 - [Swap individual closure coordinates](vignettes/closure-swaps.Rmd) in either engine.
 - [Check GTAP accounts and simulate tariffs](vignettes/gtap-scenarios.Rmd) with `model$gtap()`.
 - [Calibrate a bilateral quota](vignettes/gtap-quota.Rmd) with a local GTAP v7 model.

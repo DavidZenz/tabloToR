@@ -9,7 +9,16 @@ closures. Active coordinate overrides use schema version 2, which adds a
 `swaps` list with paired canonical `endo` and `exo` labels. Restoration rebuilds
 the base closure, validates the pairs against the loaded sets and checks that
 shocks still belong to exogenous coordinates. Earlier readers require a
-checkpoint with no active swaps. Both versions use these shared fields.
+checkpoint with no active swaps.
+
+The saved shocks come from the next simulation's input, even if direct
+`variableValues` assignment replaced a previous scenario. Multiple spellings
+of one coordinate are summed before checking its closure role. The loader
+checks each index against the reconstructed sets. Sparse exogenous variables
+that were never shocked can retain their initial missing values after a solve.
+Legacy models with an empty closure can still infer whole variables from shocks.
+
+Both versions use these shared fields.
 
 - `schema` and `schema_version`;
 - `package_lineage`, containing exact package name, version, and source-lineage
