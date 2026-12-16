@@ -1,5 +1,16 @@
 # GEModelR 0.1.0 (development)
 
+## Closure and GTAP scenarios
+
+- Both engines support indexed `swapClosure()`. Use whole-variable names in
+  `setClosure()`. A checkpoint with active swaps uses schema version 2.
+- `model$gtap()` provides a GTAP v7 closure, seven accounting checks, tariff
+  scenarios, results and a reloadable database. The quota guide shows how
+  to estimate a tariff equivalent.
+- Matrix selects LU order 2 for a bounded set of medium GTAP layouts.
+  Explicit LU orders still take precedence. Reusing sparse emission
+  positions is opt-in.
+
 ## Initial public-validation candidate
 
 - Local release preparation proposes `v0.1.0` as an annotated unsigned tag and a

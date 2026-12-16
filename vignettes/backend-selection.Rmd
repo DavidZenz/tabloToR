@@ -99,3 +99,21 @@ For package-name, option, and saved-state replacements from `tabloToR`, use the
 from the [canonical repository](https://github.com/DavidZenz/GEModelR), while
 the configured pkgdown GitHub Pages site has not yet been deployed. Backend
 selection does not change the package identity migration.
+
+## Matrix ordering and repeated scenarios
+
+An explicit `options(GEModelR.sparse.lu_order = 3L)` fixes the ordering.
+With automatic selection enabled, Matrix can use order 2 for a standard
+GTAP v7 closure with singleton reduction, 16–23 regions, 4–6 commodities,
+40,000–46,000 unknowns and 3.8–4 nonzeros per row on average. The selector
+checks the presence of the GTAP trade and price variables. Swapped closures
+and other layouts retain order 3. Set `GEModelR.sparse.auto_order = FALSE`
+to disable this selection. Inspect `model$lastDiagnostics$capability_evidence$lu_order`
+after a Matrix solve with `diagnostics = TRUE`.
+
+For repeated sparse solves, `options(GEModelR.sparse.cache_positions = TRUE)`
+allows the vectorized emitter to reuse positions on models with up to one
+million candidate triplets. This trades memory for potentially faster assembly.
+Inspect `model$lastDiagnostics$emission_cache` with diagnostics enabled.
+Guards, coefficient values and shocks are evaluated again. A closure change
+or data reload clears the plan. Checkpoints exclude the plan.

@@ -165,3 +165,12 @@ API narrowing belongs to a later phase.
 This migration does not create a compatibility package, rewrite historical
 Phase 2 or benchmark evidence, edit lockfiles directly, create GitHub Pages, or
 authorize publication or remote mutation.
+
+## Indexed closures
+
+Use `setClosure()` for whole variable names. An indexed argument now raises
+an error because treating it as an entire array can change the model.
+After `loadData()`, use `model$swapClosure('tax["south"]', 'q["south"]')`
+to solve for one tax while fixing its quantity. Clear any nonzero shock on
+the tax first. Calling `setClosure()` or reloading data resets these swaps.
+See the [closure guide](vignettes/closure-swaps.Rmd) for a runnable example.

@@ -88,6 +88,9 @@ package-wide or end-to-end GTAP speedups.
 
 - [Run a first simulation](vignettes/first-simulation.Rmd) with a self-contained fixture.
 - [Migrate from `tabloToR`](vignettes/legacy-to-sparse.Rmd) and read the detailed [migration reference](MIGRATION.md).
+- [Swap individual closure coordinates](vignettes/closure-swaps.Rmd) in either engine.
+- [Check GTAP accounts and simulate tariffs](vignettes/gtap-scenarios.Rmd) with `model$gtap()`.
+- [Calibrate a bilateral quota](vignettes/gtap-quota.Rmd) with a local GTAP v7 model.
 - [Choose a solver backend](vignettes/backend-selection.Rmd).
 - [Estimate memory and inspect diagnostics](vignettes/diagnostics-memory-budgeting.Rmd).
 - [Read the full-scale benchmarking guide](vignettes/external-full-scale-benchmarking.Rmd) for development and qualification procedures. It requires external model data; component measurements are not package-wide or end-to-end speedup claims.

@@ -40,8 +40,14 @@ The supported reference-class methods are:
   \item{\code{loadData(inputData, engine = c("legacy", "sparse"))}}{Load
     input data and initialize the selected runtime.}
   \item{\code{setShocks(shocks)}}{Set explicit model shocks.}
-  \item{\code{setClosure(exogenous_variables)}}{Set the exogenous-variable
-    closure and invalidate dependent solve state.}
+  \item{\code{setClosure(exogenous_variables)}}{Set whole exogenous variables,
+    reset coordinate swaps and invalidate dependent solve state.}
+  \item{\code{swapClosure(makeEndogenous, makeExogenous)}}{Exchange one or
+    more pairs of indexed coordinates after loading data. Supply equal-length
+    character vectors, for example \code{'tax["south"]'} and \code{'q["south"]'}.
+    Clear shocks on the first coordinates before swapping. Both engines
+    validate the entire request before applying changes.}
+  \item{\code{gtap()}}{Return GTAP v7 helper functions bound to this model.}
   \item{\code{setMemoryBudget(bytes)}}{Set this instance's sparse memory
     budget in bytes.}
   \item{\code{estimateMemory(engine = c("legacy", "sparse"), postsim = TRUE)}}{Estimate
@@ -52,11 +58,40 @@ The supported reference-class methods are:
   \item{\code{retryPostsim(diagnostics = FALSE)}}{Retry postsimulation from
     accepted numerical state without solving again.}
   \item{\code{saveState(file)} and \code{loadState(file)}}{Save or restore a
-    validated version-1 logical model state.}
+    validated logical model state. Active swaps use schema version 2.
+    Whole-variable closures continue to use schema version 1.}
 }
 Use these methods for supported model changes. Compiler, source-data,
 index, and cache fields are implementation state and are not supported
 mutation inputs.
+}
+
+\section{GTAP v7 helpers}{
+
+Call \code{g = model$gtap()} to obtain the following functions. They use
+the current model, including its latest successful solve or data reload.
+\describe{
+  \item{\code{g$setStandardClosure()}}{Apply the standard GTAP v7 exogenous
+    variables, including the world factor price numeraire, after loading TABLO.}
+  \item{\code{g$tariffShock(commodity, source, destination, percentagePoints)}}{
+    Return a named numeric vector for \code{setShocks()}. Add a single
+    percentage-point change to the rate on each selected trade flow.
+    Selectors are character vectors whose Cartesian product is used.
+    Both CIF and tariff-inclusive flows must be positive.}
+  \item{\code{g$removeTariff(commodity, source, destination)}}{Return shocks
+    that set each selected tariff power to one.}
+  \item{\code{g$checkBalance(atol = 1e-6, rtol = 1e-6)}}{Return one row
+    per accounting identity with residual maxima, the coordinate with
+    greatest tolerance excess and a pass flag. Each cell has tolerance
+    \code{atol + rtol * max(abs(lhs), abs(rhs))}.}
+  \item{\code{g$collectResults()}}{Return the current \code{ev}, \code{qgdp},
+    \code{qo}, \code{qxs} and \code{walraslack} arrays in a named list.}
+  \item{\code{g$updatedDatabase()}}{Return a reloadable copy of input data
+    with updated whole-header \code{gtapdata} coefficients, including HAR
+    header aliases and original axis order. Sliced reads are unsupported.}
+}
+See the installed guides \code{closure-swaps}, \code{gtap-scenarios} and
+\code{gtap-quota} for examples.
 }
 
 \section{Runtime engines and sparse backends}{
@@ -137,9 +172,14 @@ capability evidence, detailed cleanup, and memory estimates.
 These options are read by the solver or logical-state serializer. They do
 not change numerical defaults when unset.
 \describe{
-  \item{\code{GEModelR.sparse.lu_order}}{Integer from 0 through 3;
-    default \code{3}. Controls sparse LU ordering where the selected sparse
-    solve path uses LU factorization.}
+  \item{\code{GEModelR.sparse.lu_order}}{Integer from 0 through 3.
+    An explicit setting takes precedence over automatic ordering.}
+  \item{\code{GEModelR.sparse.auto_order}}{Default \code{TRUE}. Matrix
+    uses order 2 for eligible medium GTAP systems with standard closure
+    and singleton reduction. Otherwise the default order is 3.}
+  \item{\code{GEModelR.sparse.cache_positions}}{Default \code{FALSE}.
+    Cache vectorized layouts and duplicate positions for up to one million
+    candidate triplets. Coefficients and guards are evaluated at every step.}
   \item{\code{GEModelR.sparse.suite_sparse_ordering}}{Reserved SuiteSparse ordering;
     SuiteSparse is unavailable in supported installed builds, so this option
     does not enable that backend;

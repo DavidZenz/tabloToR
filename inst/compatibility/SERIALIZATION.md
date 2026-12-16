@@ -4,8 +4,12 @@
 
 `model$saveState(file)` is the supported persistence entry point. It writes one
 plain-list payload with `saveRDS(payload, file, version = 3L)`. The payload uses
-schema identifier `gemodel-logical-state` and schema version 1. Its top-level
-allowlist is:
+schema identifier `gemodel-logical-state` and schema version 1 for whole-variable
+closures. Active coordinate overrides use schema version 2, which adds a
+`swaps` list with paired canonical `endo` and `exo` labels. Restoration rebuilds
+the base closure, validates the pairs against the loaded sets and checks that
+shocks still belong to exogenous coordinates. Earlier readers require a
+checkpoint with no active swaps. Both versions use these shared fields.
 
 - `schema` and `schema_version`;
 - `package_lineage`, containing exact package name, version, and source-lineage

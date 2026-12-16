@@ -1,0 +1,67 @@
+---
+title: "Calibrate a bilateral quota with GTAP"
+author: "GEModelR maintainers"
+output:
+  rmarkdown::html_vignette:
+    toc: true
+vignette: >
+  %\VignetteIndexEntry{Calibrate a bilateral quota with GTAP}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+Suppose the target is to reduce chemical shipments from China to Poland by
+5%. This example estimates the tariff change that achieves that volume
+target under a standard GTAP v7 closure. The interpretation assumes that
+the importing government collects the rent. Other rent allocations need
+their own income equations.
+
+Use a small local GTAP v7 aggregation and the `db` input list described in
+the GTAP scenarios guide. Choose a flow with positive trade. For an absolute
+quota, replace `target` with `100 * (quota / baseVolume - 1)` using comparable
+physical units.
+
+```{r calibration, eval=FALSE}
+model = GEModelR::GEModel$new()
+model$loadTablo(Sys.getenv("GEMODELR_GTAP_V7_TAB"))
+g = model$gtap()
+g$setStandardClosure()
+target = -5
+gap = function(points) {
+  model$loadData(db, engine = "sparse")
+  model$setShocks(g$tariffShock("chm", "chn", "pol", points))
+  model$solveModel(engine = "sparse", iter = 1, steps = 1, postsim = FALSE)
+  g$collectResults()$qxs["chm", "chn", "pol"] - target
+}
+bounds = c(0, 5)
+endpoints = vapply(bounds, gap, numeric(1))
+if (prod(sign(endpoints)) > 0) stop("Choose bounds that bracket the target")
+fit = uniroot(gap, bounds, f.lower = endpoints[1], f.upper = endpoints[2],
+              tol = 1e-7)
+stopifnot(abs(gap(fit$root)) < 1e-5)
+fit$root
+g$collectResults()$ev["pol"]
+g$checkBalance()
+```
+
+Every trial reloads the same benchmark. The final evaluation leaves the
+fitted scenario in the model. The result is a change in percentage points.
+Verify the fit with the integration steps you plan to use for reporting.
+If an unconstrained scenario already satisfies an upper bound, the quota
+does not bind and needs no additional wedge.
+
+You can also impose the volume directly. In this variant `tms` becomes
+endogenous on one flow, so the solution reports the percentage change in
+tariff power for that flow.
+
+```{r direct, eval=FALSE}
+model$loadData(db, engine = "sparse")
+model$setShocks(NULL)
+fittedShock = g$tariffShock("chm", "chn", "pol", fit$root)
+model$swapClosure('tms["chm","chn","pol"]', 'qxs["chm","chn","pol"]')
+model$setShocks(c('qxs["chm","chn","pol"]' = target))
+model$solveModel(engine = "sparse", iter = 1, steps = 1, postsim = FALSE)
+direct = model$solution[['tms["chm","chn","pol"]']]
+stopifnot(is.finite(direct), abs(direct - fittedShock) < 1e-5)
+direct
+```
