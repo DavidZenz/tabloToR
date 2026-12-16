@@ -417,26 +417,31 @@ sparse_exact_schur_build = function(
             correction = as.matrix(left[[local_id]][rows, , drop = FALSE] %*%
                                    solution_panel[, hits, drop = FALSE])
             batch_blocks[[batch_position]][, target_columns] =
-              batch_blocks[[batch_position]][, target_columns] - correction
+              batch_blocks[[batch_position]][, target_columns, drop = FALSE] - correction
             correction = as.matrix(left[[local_id]][global_position, , drop = FALSE] %*%
                                    solution_panel[, hits, drop = FALSE])
             batch_global_region[[batch_position]][, target_columns] =
-              batch_global_region[[batch_position]][, target_columns] - correction
+              batch_global_region[[batch_position]][, target_columns, drop = FALSE] - correction
           }
           if (length(global_hits)) {
             correction = as.matrix(left[[local_id]][rows, , drop = FALSE] %*%
                                    solution_panel[, global_hits, drop = FALSE])
-            batch_region_global[[batch_position]] =
-              batch_region_global[[batch_position]] - correction
+            # A global block can straddle two panels, even when it is
+            # narrower than panel_size. Update just this panel's columns.
+            target_columns = panel_local[global_hits]
+            batch_region_global[[batch_position]][, target_columns] =
+              batch_region_global[[batch_position]][, target_columns, drop = FALSE] -
+                correction
           }
         }
-        global_hits = which(panel_groups == global_group)
         if (length(global_hits) && batch_start == 1L) {
           correction = as.matrix(
             left[[local_id]][global_position, , drop = FALSE] %*%
               solution_panel[, global_hits, drop = FALSE]
           )
-          global_global = global_global - correction
+          target_columns = panel_local[global_hits]
+          global_global[, target_columns] =
+            global_global[, target_columns, drop = FALSE] - correction
         }
       }
     }

@@ -72,3 +72,22 @@ test_that("Matrix auto ordering respects eligibility and explicit controls", {
   options(GEModelR.sparse.lu_order = 1L)
   expect_identical(.sparse_matrix_order(index, 154731, "auto"), 1L)
 })
+
+test_that("Schur panels cover each global column once across batches", {
+  # Two local rows, two regional blocks of different sizes, three global rows.
+  # Each panel width below splits the global columns in a different place.
+  group = rep(0:3, c(2L, 3L, 2L, 3L))
+  dense = diag(12, 10) + matrix(sin(seq_len(100L)), 10)
+  A = Matrix::Matrix(dense, sparse = TRUE)
+  rhs = seq_len(nrow(A))
+  expected = solve(dense, rhs)
+  for (size in c(1L, 2L, 3L, 6L)) {
+    trial = sparse_exact_schur_solve(
+      A, rhs, group, group, 1L, 2L, 3L,
+      panel_size = size, region_batch_size = if (size == 6L) 2L else 1L,
+      tolerance = 1e-10
+    )
+    expect_true(trial$converged)
+    expect_equal(trial$solution, expected, tolerance = 1e-9)
+  }
+})
