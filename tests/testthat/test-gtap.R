@@ -102,3 +102,37 @@ test_that("GTAP partial production and bilateral swaps agree across sparse backe
     }
   }
 })
+
+test_that("database export reverses READ order and preserves flat and aliased headers", {
+  path = withr::local_tempfile(fileext = ".tab")
+  writeLines(c(
+    "Set reg (a,b);",
+    "Coefficient (all,r,reg)(all,s,reg) vmsb(r,s);",
+    'Read vmsb from file gtapdata header "PAID";',
+    "Coefficient (all,r,reg)(all,s,reg) vcif(r,s);",
+    'Read vcif from file gtapdata header "COST";',
+    "Variable (change)(all,r,reg) tax(r);",
+    "Variable (change)(all,r,reg) q(r);",
+    "Equation trade (all,r,reg) q(r) = 2 * tax(r);",
+    "Update (all,r,reg)(all,s,reg)(change) vmsb(r,s) = q(r);"
+  ), path)
+  m = GEModel$new()
+  m$loadTablo(path)
+  m$setClosure("tax")
+  g = m$gtap()
+  reordered = matrix(c(20, 10, 40, 30), 2, dimnames = list(c("B","A"), c("A","B")))
+  for (paid in list(c(10, 20, 30, 40), reordered)) {
+    attr(paid, "metadata") = "original"
+    db = list(gtapdata = list(paid = paid, cost = c(9, 18, 27, 36), other = 123))
+    m$loadData(db, "sparse")
+    expect_identical(g$updatedDatabase(), db)
+    m$setShocks(c("tax[a]" = 1, "tax[b]" = 2))
+    solve_three_region_once(m)
+    updated = g$updatedDatabase()
+    expect_identical(attributes(updated$gtapdata$paid), attributes(paid))
+    expect_identical(updated$gtapdata[c("cost", "other")], db$gtapdata[c("cost", "other")])
+    expect_identical(m$sourceData$loaded_data, db)
+    m$loadData(updated, "sparse")
+    expect_equal(as.numeric(m$data$vmsb), c(12, 24, 32, 44))
+  }
+})

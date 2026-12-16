@@ -95,9 +95,15 @@
     if (is.null(original) || !is.numeric(current) || any(!is.finite(current))) {
       stop("Missing or invalid GTAP coefficient ", read$target, call. = FALSE)
     }
+    # READ accepts flat input in storage order. Only named vectors read
+    # into a single axis participate in label matching.
     target = original
-    if (is.null(dim(target)) && !is.null(names(target))) {
-      target = array(target, length(target), list(names(target)))
+    if (is.null(dim(target))) {
+      if (length(dim(current)) == 1L && !is.null(names(target))) {
+        target = array(target, length(target), list(names(target)))
+      } else {
+        current = as.vector(current)
+      }
     }
     aligned = .tablo_header_values(target, current, read$target, read$file, read$header)
     original[] = as.vector(aligned)
