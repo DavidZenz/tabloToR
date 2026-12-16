@@ -3218,7 +3218,8 @@ sparse_project_outputs = function(state, index, variables = NULL,
 
 sparse_gc_bytes = function() {
   info = gc()
-  as.numeric(sum(info[, "used"])) * 8
+  # R reports used MiB with the platform's distinct node/vector cell sizes.
+  as.numeric(sum(info[, 2L])) * 1024^2
 }
 
 sparse_select_simulation_index = function(index, spec, state,
@@ -3465,6 +3466,9 @@ sparse_check_budget = function(estimate, budget) {
     cleanup_status = cleanup_status,
     column_permuted = length(column_order) > 0L,
     phase = phase,
+    peak_gc_bytes = if (isTRUE(measure)) {
+      max(before_bytes, matrix_bytes, solve_bytes, update_bytes)
+    } else NA_real_,
     index = index
   )
 }
@@ -3646,6 +3650,7 @@ sparse_solve_one_step = function(state, model, index, shocks, backend,
     factor_solve_alloc_bytes = 0,
     update_alloc_bytes = 0
   )
+  peak_gc_bytes = if (isTRUE(diagnostics)) 0 else NA_real_
   start_time = proc.time()[[3L]]
   shocks = sparse_resolve_shocks(model, state, index)
   if (accepted_simulation) sparse_clear_omitted_shocks(state, index, shocks)
@@ -3717,6 +3722,7 @@ sparse_solve_one_step = function(state, model, index, shocks, backend,
             solved$cleanup_status
         }
         if (!is.null(solved$phase)) {
+          peak_gc_bytes = max(peak_gc_bytes, solved$peak_gc_bytes, na.rm = TRUE)
           for (metric in names(phase_metrics)) {
             if (grepl("_seconds$", metric)) {
               phase_metrics[[metric]] = phase_metrics[[metric]] +
@@ -3759,7 +3765,7 @@ sparse_solve_one_step = function(state, model, index, shocks, backend,
               "matrix_seconds", "factor_solve_seconds", "update_seconds"
             )],
             dense_fallback = FALSE,
-            peak_gc_bytes = sparse_gc_bytes()
+            peak_gc_bytes = peak_gc_bytes
           )
         } else list()
         model$lastDiagnostics = .gemodelr_diagnostics_envelope(
@@ -3850,7 +3856,7 @@ sparse_solve_one_step = function(state, model, index, shocks, backend,
                                     "factor_solve_seconds", "update_seconds")],
     dense_fallback = FALSE,
     post_simulation_retained = isTRUE(postsim),
-    peak_gc_bytes = if (isTRUE(diagnostics)) sparse_gc_bytes() else NA_real_
+    peak_gc_bytes = peak_gc_bytes
   )
   postsim_record = list(
     engine = "sparse",

@@ -4,6 +4,8 @@
 #include <cstddef>
 #include <vector>
 
+#include "tablo-sparse-lu.h"
+
 struct TabloEdge {
   int group;
   int external;
@@ -48,8 +50,8 @@ static void tablo_layout(const Rcpp::IntegerVector &row_group,
     group = column_group[pos];
     if (group >= 0) column_local[pos] = column_size[group]++;
   }
-  row_offsets.assign(n_groups + 1, 0);
-  column_offsets.assign(n_groups + 1, 0);
+  row_offsets.assign(static_cast<std::size_t>(n_groups) + 1, 0);
+  column_offsets.assign(static_cast<std::size_t>(n_groups) + 1, 0);
   for (int group = 0; group < n_groups; ++group) {
     if (row_size[group] != column_size[group] || row_size[group] == 0) {
       Rcpp::stop("eliminated block %d is not square and non-empty", group);
@@ -79,9 +81,9 @@ static bool tablo_factor(std::vector<double> &factor, int size,
   pivot.assign(size, 0);
   for (int k = 0; k < size; ++k) {
     int best = k;
-    double best_value = std::abs(factor[k * size + k]);
+    double best_value = std::abs(factor[static_cast<std::size_t>(k) * size + k]);
     for (int row = k + 1; row < size; ++row) {
-      double candidate = std::abs(factor[row * size + k]);
+      double candidate = std::abs(factor[static_cast<std::size_t>(row) * size + k]);
       if (candidate > best_value) {
         best = row;
         best_value = candidate;
@@ -92,16 +94,17 @@ static bool tablo_factor(std::vector<double> &factor, int size,
     pivot[k] = best;
     if (best != k) {
       for (int column = 0; column < size; ++column) {
-        std::swap(factor[k * size + column],
-                  factor[best * size + column]);
+        std::swap(factor[static_cast<std::size_t>(k) * size + column],
+                  factor[static_cast<std::size_t>(best) * size + column]);
       }
     }
-    double diagonal = factor[k * size + k];
+    double diagonal = factor[static_cast<std::size_t>(k) * size + k];
     for (int row = k + 1; row < size; ++row) {
-      factor[row * size + k] /= diagonal;
+      factor[static_cast<std::size_t>(row) * size + k] /= diagonal;
       for (int column = k + 1; column < size; ++column) {
-        factor[row * size + column] -=
-          factor[row * size + k] * factor[k * size + column];
+        factor[static_cast<std::size_t>(row) * size + column] -=
+          factor[static_cast<std::size_t>(row) * size + k] *
+          factor[static_cast<std::size_t>(k) * size + column];
       }
     }
   }
@@ -117,15 +120,15 @@ static void tablo_solve(const std::vector<double> &factor,
   }
   for (int k = 0; k < size; ++k) {
     for (int row = k + 1; row < size; ++row) {
-      value[row] -= factor[row * size + k] * value[k];
+      value[row] -= factor[static_cast<std::size_t>(row) * size + k] * value[k];
     }
   }
   for (int k = size - 1; k >= 0; --k) {
     double result = value[k];
     for (int column = k + 1; column < size; ++column) {
-      result -= factor[k * size + column] * value[column];
+      result -= factor[static_cast<std::size_t>(k) * size + column] * value[column];
     }
-    value[k] = result / factor[k * size + k];
+    value[k] = result / factor[static_cast<std::size_t>(k) * size + k];
   }
 }
 
@@ -167,7 +170,7 @@ static double tablo_edge_dot(const std::vector<TabloEdge> &edges,
   return result;
 }
 
-static SEXP tablo_sparse_matrix(std::vector<TabloTriplet> &triplets,
+static Rcpp::S4 tablo_sparse_matrix(std::vector<TabloTriplet> &triplets,
                                 int rows, int columns) {
   std::sort(triplets.begin(), triplets.end(), tablo_triplet_less);
   std::size_t output = 0;
@@ -187,7 +190,10 @@ static SEXP tablo_sparse_matrix(std::vector<TabloTriplet> &triplets,
     pos = end;
   }
   triplets.resize(output);
-  Rcpp::IntegerVector pointer(columns + 1, 0);
+  if (triplets.size() > static_cast<std::size_t>(std::numeric_limits<int>::max())) {
+    Rcpp::stop("Reduced sparse matrix exceeds the Matrix integer index limit");
+  }
+  Rcpp::IntegerVector pointer(static_cast<R_xlen_t>(columns) + 1, 0);
   for (const auto &entry : triplets) ++pointer[entry.column + 1];
   for (int column = 0; column < columns; ++column) {
     pointer[column + 1] += pointer[column];
@@ -214,15 +220,20 @@ Rcpp::List GEModelR_eliminate_blocks(SEXP matrix_sexp, Rcpp::NumericVector rhs,
                                      Rcpp::IntegerVector row_group,
                                      Rcpp::IntegerVector column_group,
                                      int n_groups, double pivot_tolerance) {
+  tablo_csc_view(matrix_sexp, "block elimination matrix");
   Rcpp::S4 matrix(matrix_sexp);
   Rcpp::IntegerVector p = matrix.slot("p");
   Rcpp::IntegerVector i = matrix.slot("i");
   Rcpp::NumericVector x = matrix.slot("x");
   Rcpp::IntegerVector dimensions = matrix.slot("Dim");
   int n = dimensions[0];
-  if (dimensions[1] != n || rhs.size() != n || n_groups < 1 ||
+  if (dimensions[1] != n || rhs.size() != n || n_groups < 1 || n_groups > n ||
       !std::isfinite(pivot_tolerance) || pivot_tolerance <= 0.0) {
     Rcpp::stop("invalid block elimination dimensions or controls");
+  }
+  if (std::any_of(rhs.begin(), rhs.end(),
+                  [](double value) { return !std::isfinite(value); })) {
+    Rcpp::stop("Block elimination rhs contains non-finite values");
   }
   tablo_validate_groups(row_group, n, n_groups, "row_group");
   tablo_validate_groups(column_group, n, n_groups, "column_group");
@@ -363,7 +374,8 @@ Rcpp::List GEModelR_eliminate_blocks(SEXP matrix_sexp, Rcpp::NumericVector rhs,
       Rcpp::_["max_block"] = max_block
     );
   }
-  SEXP reduced_matrix = tablo_sparse_matrix(triplets, kept_rows, kept_rows);
+  // Keep the newly constructed matrix rooted while allocating the result list.
+  Rcpp::S4 reduced_matrix = tablo_sparse_matrix(triplets, kept_rows, kept_rows);
   return Rcpp::List::create(
     Rcpp::_["ok"] = true,
     Rcpp::_["A"] = reduced_matrix,
@@ -383,15 +395,22 @@ Rcpp::NumericVector GEModelR_reconstruct_blocks(
     Rcpp::NumericVector reduced_solution,
     Rcpp::IntegerVector row_group, Rcpp::IntegerVector column_group,
     int n_groups, double pivot_tolerance) {
+  tablo_csc_view(matrix_sexp, "block reconstruction matrix");
   Rcpp::S4 matrix(matrix_sexp);
   Rcpp::IntegerVector p = matrix.slot("p");
   Rcpp::IntegerVector i = matrix.slot("i");
   Rcpp::NumericVector x = matrix.slot("x");
   Rcpp::IntegerVector dimensions = matrix.slot("Dim");
   int n = dimensions[0];
-  if (dimensions[1] != n || rhs.size() != n || n_groups < 1 ||
+  if (dimensions[1] != n || rhs.size() != n || n_groups < 1 || n_groups > n ||
       !std::isfinite(pivot_tolerance) || pivot_tolerance <= 0.0) {
     Rcpp::stop("invalid block reconstruction dimensions or controls");
+  }
+  if (std::any_of(rhs.begin(), rhs.end(),
+                  [](double value) { return !std::isfinite(value); }) ||
+      std::any_of(reduced_solution.begin(), reduced_solution.end(),
+                  [](double value) { return !std::isfinite(value); })) {
+    Rcpp::stop("Block reconstruction inputs contain non-finite values");
   }
   tablo_validate_groups(row_group, n, n_groups, "row_group");
   tablo_validate_groups(column_group, n, n_groups, "column_group");

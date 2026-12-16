@@ -64,7 +64,8 @@ SEXP GEModelR_sparse_lu_solve(SEXP factor_sexp, SEXP rhs_sexp) {
   if (!Rf_isReal(rhs_sexp) && !Rf_isInteger(rhs_sexp)) {
     Rcpp::stop("Sparse LU rhs must be numeric");
   }
-  Rcpp::NumericVector rhs = Rcpp::clone(Rcpp::as<Rcpp::NumericVector>(rhs_sexp));
+  Rcpp::NumericVector rhs = Rcpp::as<Rcpp::NumericVector>(rhs_sexp);
+  if (Rf_isReal(rhs_sexp)) rhs = Rcpp::clone(rhs);
   SEXP dim_sexp = Rf_getAttrib(rhs, R_DimSymbol);
   int nrhs = 1;
   bool matrix = !Rf_isNull(dim_sexp);
@@ -100,7 +101,7 @@ Rcpp::CharacterVector GEModelR_sparse_pattern_hash(SEXP matrix_sexp) {
   tablo_hash_mix(first, static_cast<std::uint64_t>(matrix.ncol));
   tablo_hash_mix(second, static_cast<std::uint64_t>(matrix.ncol));
   tablo_hash_mix(second, static_cast<std::uint64_t>(matrix.nrow));
-  for (int column = 0; column <= matrix.ncol; ++column) {
+  for (R_xlen_t column = 0; column <= matrix.ncol; ++column) {
     tablo_hash_mix(first, static_cast<std::uint64_t>(matrix.p[column]));
     tablo_hash_mix(second,
                    static_cast<std::uint64_t>(matrix.p[column]) +
