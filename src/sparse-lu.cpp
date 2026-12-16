@@ -16,12 +16,14 @@
 Rcpp::List GEModelR_schur_cpp_capabilities() {
 #ifdef _OPENMP
   const bool openmp = true;
+  const bool dynamic = omp_get_dynamic() != 0;
   int max_threads = omp_get_max_threads();
 #if _OPENMP >= 200805
   max_threads = std::min(max_threads, omp_get_thread_limit());
 #endif
 #else
   const bool openmp = false;
+  const bool dynamic = false;
   const int max_threads = 1;
 #endif
   return Rcpp::List::create(
@@ -30,6 +32,7 @@ Rcpp::List GEModelR_schur_cpp_capabilities() {
     Rcpp::Named("lapack") = true,
     Rcpp::Named("openmp") = openmp,
     Rcpp::Named("max_threads") = max_threads,
+    Rcpp::Named("dynamic_threads") = dynamic,
     Rcpp::Named("kernels") = Rcpp::CharacterVector::create(
       "sparse_lu_solve", "schur_global", "schur_batch",
       "dense_lu", "pattern_hash"

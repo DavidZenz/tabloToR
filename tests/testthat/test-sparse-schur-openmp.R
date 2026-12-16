@@ -59,8 +59,7 @@ test_that("bounded OpenMP Schur batches match serial execution", {
   expect_equal(parallel$regional, serial$regional, tolerance = 1e-10)
   expect_equal(parallel$global_region, serial$global_region,
                tolerance = 1e-10)
-  expect_identical(parallel$diagnostics$threads_effective,
-                   min(2L, capabilities$max_threads))
+  expectOpenmpBatchThreads(parallel$diagnostics$threads_effective, capabilities)
   if (capabilities$max_threads == 1L) {
     expect_error(.sparse_schur_cpp_runtime$require(threads = 2L),
                  "native maximum is 1")
