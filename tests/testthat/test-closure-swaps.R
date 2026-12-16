@@ -285,3 +285,46 @@ test_that("direct arrays map every axis before applying a coordinate closure", {
     expect_error(m$saveState(withr::local_tempfile()), "variableValues")
   }
 })
+
+test_that("resetting a mixed closure retires direct shocks and preserves levels", {
+  for (engine in c("sparse", "legacy")) {
+    m = make_three_region_model(engine)
+    m$swapClosure("tax[south]", "q[south]")
+    m$variableValues = list(tax = c(north = 2), Q = c(south = 3))
+    m$solveModel(iter = 1, steps = 1, engine = engine, postsim = TRUE)
+    stock = m$data$stock
+    expect_equal(as.numeric(stock), c(102, 203, 300))
+    m$setClosure("tax")
+    expect_identical(m$data$stock, stock)
+    expect_identical(m$variableValues$tax, c(north = 2))
+    expect_false(any(m$variableValues$Q != 0, na.rm = TRUE))
+    file = withr::local_tempfile()
+    m$saveState(file)
+    restored = GEModel$new()
+    restored$loadState(file)
+    for (model in list(m, restored)) {
+      model$solveModel(iter = 1, steps = 1, engine = engine, postsim = TRUE)
+      expect_equal(as.numeric(model$solution), c(2, 0, 0))
+      expect_equal(as.numeric(model$data$stock - stock), c(2, 0, 0))
+    }
+  }
+})
+
+test_that("invalid direct inputs cannot silently change a swapped scenario", {
+  for (engine in c("sparse", "legacy")) {
+    m = make_three_region_model(engine)
+    m$swapClosure("tax[south]", "q[south]")
+    m$variableValues = list(q = c(east = 3))
+    expect_error(solve_three_region_once(m, engine), "closure")
+    expect_error(m$saveState(withr::local_tempfile()), "closure")
+    for (bad in list(c(north = "bad"), factor("3"), list(3), c(north = 1+3i))) {
+      m$variableValues = list(tax = bad)
+      expect_error(solve_three_region_once(m, engine), "numeric")
+      expect_error(m$saveState(withr::local_tempfile()), "numeric")
+    }
+    expect_length(m$solution, 0L)
+    m$variableValues = list(q = c(south = 3))
+    solve_three_region_once(m, engine)
+    expect_equal(unname(m$solution['tax["south"]']), 2)
+  }
+})

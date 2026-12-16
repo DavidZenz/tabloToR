@@ -40,7 +40,11 @@ A later solve without a replacement reuses the retained public source. Calling
 empty list, clears that source. Current sparse-state levels are never inferred as
 new shocks. Named one-dimensional vectors and labelled array axes are
 matched to the declared set members before applying a swap or a shock.
-Duplicated or unknown members are invalid. An unnamed vector uses TABLO
+Duplicated or unknown members are invalid. Supply numeric values and
+leave unshocked coordinates zero or missing. An active swap rejects a
+direct nonzero shock on an endogenous coordinate. Resetting the closure
+retires direct and explicit shocks on variables that become endogenous.
+An unnamed vector uses TABLO
 storage order, including a short vector created by positional subassignment
 into a missing `variableValues` element.
 

@@ -1431,9 +1431,14 @@ sparse_shocks_from_variable_values = function(model, index, infer_legacy = FALSE
   labels = character()
   values = numeric()
   for (variable in index$variables) {
-    if (!infer_legacy && !isTRUE(variable$exogenous) && !length(variable$exceptions)) next
+    if (!infer_legacy && !isTRUE(variable$exogenous) && !length(index$swaps)) next
     array = values_list[[variable$name]]
     if (is.null(array)) next
+    # Untouched legacy variables are allocated as logical NA arrays.
+    if (is.logical(array) && all(is.na(array))) next
+    if (!is.numeric(array)) {
+      stop("Expected numeric variableValues for ", variable$name, call. = FALSE)
+    }
     flat = as.numeric(array)
     if (any(is.nan(flat) | is.infinite(flat))) {
       stop("Shock values must be finite numbers or NA", call. = FALSE)
@@ -1441,12 +1446,13 @@ sparse_shocks_from_variable_values = function(model, index, infer_legacy = FALSE
     nonzero = which(!is.na(flat) & flat != 0)
     if (!length(nonzero)) next
     positions = .direct_shock_positions(array, variable, index, nonzero)
-    if (length(variable$exceptions)) {
-      keep = .closure_is_exogenous(variable, variable$global_start + positions - 1L)
-      positions = positions[keep]
-      nonzero = nonzero[keep]
+    if (length(index$swaps)) {
+      fixed = .closure_is_exogenous(variable, variable$global_start + positions - 1L)
+      if (any(!fixed)) {
+        label = sparse_variable_label(variable, positions[which(!fixed)[1L]], index)
+        stop("Shock ", label, " is not in the configured closure", call. = FALSE)
+      }
     }
-    if (!length(positions)) next
     labels = c(labels, vapply(positions, function(local) {
       sparse_variable_label(variable, local, index)
     }, character(1)))

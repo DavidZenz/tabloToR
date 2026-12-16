@@ -63,10 +63,20 @@
 }
 
 # Dropping overrides on a data reload or a new base closure must also
-# remove explicit shocks on the coordinates that become endogenous.
+# remove shocks on the coordinates that become endogenous.
 .closure_retire_shocks = function(model, exogenous_variables) {
   retired_variables = setdiff(c(model$closure,
     sub("\\[.*$", "", model$.closureSwaps$exo)), exogenous_variables)
+  # Direct shock input survives setClosure(). In particular, legacy
+  # inference would add a retired variable back to the base closure.
+  direct = model$variableValues
+  retired = which(tolower(names(direct)) %in% retired_variables)
+  if (length(retired)) {
+    for (i in retired) {
+      if (length(direct[[i]])) direct[[i]][] = NA
+    }
+    model$variableValues = direct
+  }
   explicit = model$explicitShocks
   if (length(retired_variables) && length(explicit$labels)) {
     shock_variables = tolower(sub("\\[.*$", "", trimws(explicit$labels)))
