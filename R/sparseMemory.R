@@ -14,7 +14,8 @@ sparse_schur_memory = function(partition, backend) {
                     nbins = external$global_group + 1L)
   local = counts[seq_len(external$commodity_count)]
   regional = counts[external$commodity_count + seq_len(external$region_count)]
-  global = counts[external$global_group + 1L]
+  # Every swapped pair may survive local elimination and become global.
+  global = as.double(counts[external$global_group + 1L]) + length(partition$swap_columns)
   panel = as.double(getOption("GEModelR.sparse.schur_panel_size", 64L))
   threads = if (backend == "StructuredSchurFGMRESCpp")
     as.double(getOption("GEModelR.sparse.schur_cpp_threads", 1L)) else 1

@@ -182,7 +182,8 @@
 #'   \item{\code{GEModelR.sparse.schur_max_iterations}}{Structured Schur
 #'     iterative solver iteration limit; default \code{500}.}
 #'   \item{\code{GEModelR.sparse.schur_tolerance}}{Structured Schur iterative
-#'     solver tolerance; default \code{2e-7}.}
+#'     solver tolerance. The default is \code{1e-10} with coordinate swaps
+#'     and \code{2e-7} otherwise. The full-system residual check still applies.}
 #'   \item{\code{GEModelR.sparse.schur_cpp_threads}}{Requested thread count for
 #'     the explicit C++ backend; default \code{1}.}
 #'   \item{\code{GEModelR.serialization.max_bytes}}{Maximum logical-state

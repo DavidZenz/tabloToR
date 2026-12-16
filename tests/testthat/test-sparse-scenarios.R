@@ -91,3 +91,53 @@ test_that("Schur panels cover each global column once across batches", {
     expect_equal(trial$solution, expected, tolerance = 1e-9)
   }
 })
+
+test_that("a surviving cross-commodity swap keeps Schur groups independent", {
+  # The first column couples two commodities. Its paired equation and
+  # column need to move to the global block without changing the solution.
+  group = rep(0:3, each = 2L)
+  dense = diag(3, 8)
+  dense[3, 1] = 2
+  dense[1, 5] = 1
+  dense[5, 3] = 1
+  dense[8, 2] = 1
+  A = Matrix::Matrix(dense, sparse = TRUE)
+  rhs = as.numeric(A %*% (1:8))
+  partition = list(
+    row_group = rep(-1L, 8), column_group = rep(-1L, 8), n_groups = 1L,
+    external = list(row_group = group, column_group = group,
+                    commodity_count = 2L, region_count = 1L, global_group = 3L)
+  )
+  memory = function(p) sparse_schur_memory(p, "StructuredSchurFGMRES")
+  before = memory(partition)
+  expect_error(sparse_exact_structured_solve(A, rhs, partition,
+    reduced_solver = "schur"), "coupled")
+  partition$swap_columns = 1L
+  expect_gt(memory(partition)$dense_matrix_bytes, before$dense_matrix_bytes)
+  result = sparse_exact_structured_solve(A, rhs, partition, reduced_solver = "schur")
+  expect_equal(result$solution, 1:8, tolerance = 1e-9)
+  expect_equal(result$reduced_diagnostics$global_swap_pairs, 1)
+})
+
+test_that("Schur elimination measures reduced errors in original RHS units", {
+  # Removing row 1 grows the RHS norm by three orders of magnitude.
+  group = rep(0:2, each = 2L)
+  dense = diag(7)
+  dense[2, 1] = 1000
+  dense[4, 2] = 1
+  dense[6, 4] = 1
+  A = Matrix::Matrix(dense, sparse = TRUE)
+  rhs = c(1, rep(0, 6L))
+  local = c(0L, rep(-1L, 6L))
+  partition = list(
+    row_group = local, column_group = local, n_groups = 1L,
+    external = list(row_group = c(0L, group), column_group = c(0L, group),
+                    commodity_count = 1L, region_count = 1L, global_group = 2L)
+  )
+  withr::local_options(list(GEModelR.sparse.schur_tolerance = 2e-7,
+                            GEModelR.sparse.structured_residual_tolerance = 2e-7))
+  result = sparse_exact_structured_solve(A, rhs, partition, reduced_solver = "schur")
+  expect_lte(result$reduced_diagnostics$reduced_tolerance, 2e-10)
+  expect_lt(sparse_true_residual(A, result$solution, rhs)$relative_l2, 2e-7)
+  expect_equal(result$solution, solve(dense, rhs), tolerance = 1e-9)
+})

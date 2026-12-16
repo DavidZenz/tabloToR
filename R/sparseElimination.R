@@ -494,6 +494,32 @@ sparse_exact_structured_solve = function(A, rhs, partition,
       stop("Structured Schur solver found mixed groups after elimination",
            call. = FALSE)
     }
+    # A replacement that survived local elimination can now couple
+    # different commodities or remove a regional pivot. Move it and the
+    # corresponding equation together, keeping each remaining block square.
+    # Row and column offsets can differ after the local elimination stages.
+    promoted = 0L
+    if (length(partition$swap_columns)) {
+      rows = match(partition$swap_columns, original_rows)
+      columns = match(partition$swap_columns, original_columns)
+      keep = !is.na(rows) & !is.na(columns)
+      rows = rows[keep]
+      columns = columns[keep]
+      paired = external_rows[rows] == external_columns[columns] &
+        external_columns[columns] != external$global_group
+      external_rows[rows[paired]] = external$global_group
+      external_columns[columns[paired]] = external$global_group
+      promoted = sum(paired)
+    }
+    # Elimination preserves the residual on the kept rows, but can
+    # increase the RHS norm. Budget its relative error in original units.
+    tolerance = getOption("GEModelR.sparse.schur_tolerance",
+                          if (length(partition$swap_columns)) 1e-10 else 2e-7)
+    if (length(records)) {
+      growth = max(1, sparse_relative_l2(current_rhs, rhs))
+      limit = getOption("GEModelR.sparse.structured_residual_tolerance", 2e-7)
+      tolerance = min(tolerance, max(10 * .Machine$double.eps, limit / growth))
+    }
     reduced_result = sparse_exact_schur_solve(
       current_A, current_rhs, external_rows, external_columns,
       external$commodity_count, external$region_count,
@@ -503,7 +529,7 @@ sparse_exact_structured_solve = function(A, rhs, partition,
       panel_size = getOption("GEModelR.sparse.schur_panel_size", 64L),
       restart = getOption("GEModelR.sparse.schur_restart", 80L),
       max_iterations = getOption("GEModelR.sparse.schur_max_iterations", 500L),
-      tolerance = getOption("GEModelR.sparse.schur_tolerance", 2e-7),
+      tolerance = tolerance,
       true_residual_frequency = getOption(
         "GEModelR.sparse.schur_true_residual_frequency", 1L
       )
@@ -516,6 +542,8 @@ sparse_exact_structured_solve = function(A, rhs, partition,
     }
     reduced_solution = reduced_result$solution
     reduced_diagnostics = reduced_result$diagnostics
+    reduced_diagnostics$global_swap_pairs = promoted
+    reduced_diagnostics$reduced_tolerance = tolerance
     rm(reduced_result)
     gc(verbose = FALSE)
   } else {
