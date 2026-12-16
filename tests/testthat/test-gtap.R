@@ -171,3 +171,61 @@ test_that("GTAP accounts locate asymmetric trade, tax and margin discrepancies",
   m$sparseState$data$vmfb = d$vmfb[, , 3:1]
   expect_error(g$checkBalance(), "vmfb")
 })
+
+test_that("GTAP cross-block swaps preserve compact projections and restart state", {
+  path = Sys.getenv("GEMODELR_GTAP_V7_TAB")
+  skip_if(!file.exists(path), "Set GEMODELR_GTAP_V7_TAB to a local GTAP v7 file")
+  m = GEModel$new()
+  m$loadTablo(path)
+  g = m$gtap()
+  g$setStandardClosure()
+  db = gtapShipment(scale = 0.1)
+  checkpoint = withr::local_tempfile(fileext = ".rds")
+  incoming = c("ams[chm,chn,pol]", "tfm[chm,food,pol]", "qe[capital,pol]")
+  outgoing = c("qxs[chm,chn,pol]", "pfm[chm,food,pol]", "rorc[pol]")
+  cases = list(
+    quota = list("tms[chm,chn,pol]", "qxs[chm,chn,pol]"),
+    mixed = list(incoming, outgoing),
+    reversed = list(incoming, outgoing[c(3, 1, 2)])
+  )
+  for (case in names(cases)) {
+    for (backend in c("Matrix", "StructuredSchur", "StructuredSchurFGMRES",
+                      "StructuredSchurFGMRESCpp")) {
+      m$loadData(db, "sparse")
+      m$setShocks(NULL)
+      do.call(m$swapClosure, cases[[case]])
+      m$setShocks(if (case == "quota") {
+        c("qxs[chm,chn,pol]" = -1)
+      } else g$tariffShock(c("chm", "food"), "chn", "pol", 0.15))
+      m$solveModel(iter = 1, steps = 1, engine = "sparse", backend = backend,
+                   postsim = FALSE, output = "compact",
+                   variables = c("ev", "qgdp", "tms", "qxs"),
+                   dimensions = list(reg = c("pol", "chn")))
+      expect_identical(dim(m$compactOutput$qgdp), 2L)
+      expect_true(all(is.finite(m$solution)))
+      expect_null(names(m$solution))
+      named = setNames(m$solution, sparse_endogenous_labels(m$sparseIndex))
+      if (backend == "Matrix") {
+        reference = named
+        if (case == "quota") {
+          expect_equal(as.numeric(m$compactOutput$qxs["chm", "chn", "pol"]), -1)
+          expect_gt(m$compactOutput$tms["chm", "chn", "pol"], 0)
+          expect_gt(reference[['tms["chm","chn","pol"]']], 0)
+          m$saveState(checkpoint)
+          restored = GEModel$new()
+          restored$loadState(checkpoint)
+          expect_identical(restored$solution, m$solution)
+          expect_identical(restored$compactOutput, m$compactOutput)
+          expect_identical(restored$gtap()$updatedDatabase(), g$updatedDatabase())
+        } else if (case == "mixed") {
+          mixed = reference
+        } else {
+          expect_lt(max(abs(reference - mixed[names(reference)])), 1e-6)
+        }
+      } else {
+        expect_identical(names(named), names(reference))
+        expect_lt(max(abs(named - reference)), 1e-6)
+      }
+    }
+  }
+})
