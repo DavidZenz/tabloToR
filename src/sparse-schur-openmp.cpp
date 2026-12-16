@@ -202,6 +202,13 @@ Rcpp::List GEModelR_schur_accumulate_batch_parallel(
     Rcpp::stop("batch_regions is too large");
   }
   int effective = std::min(threads, std::max(1, static_cast<int>(batch.size())));
+#ifdef _OPENMP
+  effective = std::min(effective, omp_get_max_threads());
+#if _OPENMP >= 200805
+  effective = std::min(effective, omp_get_thread_limit());
+#endif
+#endif
+  int actual_threads = 1;
   std::size_t max_local = 0, max_width = 0;
   for (std::size_t block = 0; block < factor_views.size(); ++block) {
     max_local = std::max(max_local, static_cast<std::size_t>(factor_views[block].n));
@@ -230,6 +237,9 @@ Rcpp::List GEModelR_schur_accumulate_batch_parallel(
     int worker = 0;
 #ifdef _OPENMP
     worker = omp_get_thread_num();
+    // Exactly one iteration records the runtime team size. Read it only
+    // after the implicit barrier, as OpenMP can shrink a requested team.
+    if (batch_id == 0) actual_threads = omp_get_num_threads();
 #endif
     std::vector<double> &panel = panels[worker];
     std::vector<double> &workspace = workspaces[worker];
@@ -337,7 +347,7 @@ Rcpp::List GEModelR_schur_accumulate_batch_parallel(
     Rcpp::Named("multiply_accumulate_seconds") = multiply,
     Rcpp::Named("peak_panel_buffer_bytes") =
       static_cast<double>(peak) * effective,
-    Rcpp::Named("threads_effective") = effective
+    Rcpp::Named("threads_effective") = actual_threads
   );
   return Rcpp::List::create(
     Rcpp::Named("regional") = regional_output,

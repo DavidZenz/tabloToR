@@ -1,5 +1,6 @@
 #include <Rcpp.h>
 
+#include <algorithm>
 #include <cstdint>
 #include <iomanip>
 #include <memory>
@@ -15,7 +16,10 @@
 Rcpp::List GEModelR_schur_cpp_capabilities() {
 #ifdef _OPENMP
   const bool openmp = true;
-  const int max_threads = omp_get_max_threads();
+  int max_threads = omp_get_max_threads();
+#if _OPENMP >= 200805
+  max_threads = std::min(max_threads, omp_get_thread_limit());
+#endif
 #else
   const bool openmp = false;
   const int max_threads = 1;

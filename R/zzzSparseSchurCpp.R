@@ -441,6 +441,11 @@ sparse_exact_schur_solve_factor = function(factor, rhs, name = "block") {
   .sparse_exact_schur_solve_factor_reference(factor, rhs, name)
 }
 
+.sparse_cpp_peak_threads = function(values) {
+  if (!length(values)) return(0L)
+  max(vapply(values, function(x) as.integer(x$threads_effective), integer(1)))
+}
+
 .sparse_cpp_sum_counters = function(values) {
   if (!length(values)) return(list())
   sum_fields = c(
@@ -639,7 +644,7 @@ sparse_exact_schur_solve_factor = function(factor, rhs, name = "block") {
     structural_cache_rebuild_reasons = cache_event$reasons,
     numeric_refactorizations = 1L,
     threads_requested = threads,
-    threads_effective = threads
+    threads_effective = .sparse_cpp_peak_threads(batch_diagnostics)
   ), counters)
   .sparse_schur_cpp_runtime$build_diagnostics[[
     length(.sparse_schur_cpp_runtime$build_diagnostics) + 1L
@@ -840,7 +845,9 @@ sparse_solve_model = function(model, iter = 3, steps = c(1, 3),
           abi_version = capabilities$abi,
           openmp_compiled = capabilities$openmp,
           threads_requested = capabilities$threads_requested,
-          threads_effective = capabilities$threads_effective
+          threads_effective = .sparse_cpp_peak_threads(
+            .sparse_schur_cpp_runtime$build_diagnostics
+          )
         )
       }
       model$lastDiagnostics = .gemodelr_diagnostics_envelope(
@@ -882,7 +889,7 @@ sparse_solve_model = function(model, iter = 3, steps = c(1, 3),
       max(residuals)
     } else NA_real_
     details$schur_build = aggregate
-    details$effective_thread_count = capabilities$threads_effective
+    details$effective_thread_count = .sparse_cpp_peak_threads(builds)
     details$native = list(
       requested = TRUE,
       available = TRUE,
@@ -890,7 +897,7 @@ sparse_solve_model = function(model, iter = 3, steps = c(1, 3),
       abi_version = capabilities$abi,
       openmp_compiled = capabilities$openmp,
       threads_requested = capabilities$threads_requested,
-      threads_effective_max = capabilities$threads_effective,
+      threads_effective_max = details$effective_thread_count,
       structural_cache_hits = aggregate$structural_cache_hits,
       structural_cache_misses = aggregate$structural_cache_misses,
       structural_cache_rebuild_reasons =
