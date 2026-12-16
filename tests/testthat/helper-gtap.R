@@ -44,3 +44,40 @@ gtapFixture = function(nRegions = 3L, nGoods = 4L) {
   )
   list(gtapsets = sets, gtapdata = flows, gtapparm = parameters)
 }
+
+# One extra shipment from chn to pol costs 3 at basic prices, 3.5 FOB,
+# 4 CIF and 5 after import duty. The third region supplies the freight.
+# Scale the increments together to preserve the seven accounting identities.
+gtapShipment = function(scale = 1, nRegions = 3L, nGoods = 4L) {
+  db = gtapFixture(nRegions, nGoods)
+  flows = db$gtapdata
+  increase = function(fields, index, amount) {
+    for (field in fields) {
+      x = flows[[field]]
+      x[index] = x[index] + scale * amount
+      flows[[field]] <<- x
+    }
+  }
+  cell = function(...) matrix(c(...), nrow = 1L)
+  route = cell("chm", "chn", "pol")
+  increase("vxsb", route, 3)
+  increase("vfob", route, 3.5)
+  increase("vcif", route, 4)
+  increase("vmsb", route, 5)
+  increase("vtwr", cell("sea", "chm", "chn", "pol"), 0.5)
+  increase("vst", cell("sea", "row"), 0.5)
+  increase(c("makb", "maks"), cell("sea", "sea", "row"), 0.5)
+  increase(c("evos", "evfb", "evfp"), cell("capital", "sea", "row"), 0.5)
+  increase("makb", cell("chm", "chm", "chn"), 3)
+  increase("maks", cell("chm", "chm", "chn"), 2.6)
+  increase("evos", cell("capital", "chm", "chn"), 2.4)
+  increase("evfb", cell("capital", "chm", "chn"), 2.5)
+  increase("evfp", cell("capital", "chm", "chn"), 2.6)
+  increase("vmpb", cell("chm", "pol"), 5)
+  increase("vmpp", cell("chm", "pol"), 5.25)
+  increase("save", "chn", 3.5)
+  increase("save", "pol", -4)
+  increase("save", "row", 0.5)
+  db$gtapdata = flows
+  db
+}

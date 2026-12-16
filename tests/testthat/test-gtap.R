@@ -136,3 +136,38 @@ test_that("database export reverses READ order and preserves flat and aliased he
     expect_equal(as.numeric(m$data$vmsb), c(12, 24, 32, 44))
   }
 })
+
+test_that("GTAP accounts locate asymmetric trade, tax and margin discrepancies", {
+  d = gtapShipment()$gtapdata
+  d$makeb = d$makb
+  d$makes = d$maks
+  d$vtmfsd = d$vtwr
+  d$tms = d$vmsb
+  m = make_three_region_model()
+  m$sparseState$data = d
+  g = m$gtap()
+  original = g$checkBalance(atol = 1e-10, rtol = 0)
+  expect_true(all(original$passed))
+  check = function(field, position, account, address, sign) {
+    m$sparseState$data = d
+    x = d[[field]]
+    x[matrix(position, nrow = 1L)] = x[matrix(position, nrow = 1L)] + 2
+    m$sparseState$data[[field]] = x
+    checks = g$checkBalance()
+    row = checks[checks$identity == account, ]
+    expect_false(row$passed)
+    expect_identical(row$coordinate, address)
+    expect_equal(row$residual, sign * 2)
+  }
+  check("vmsb", c("chm", "chn", "pol"), "imports", "chm,pol", 1)
+  check("vxsb", c("chm", "chn", "pol"), "domestic", "chm,chn", -1)
+  check("vmfp", c("food", "sea", "pol"), "zeroProfit", "sea,pol", -1)
+  check("vcif", c("food", "row", "chn"), "cif", "food,row,chn", 1)
+  check("vtmfsd", c("air", "food", "row", "chn"), "margins", "air", -1)
+  check("vfob", c("chm", "chn", "pol"), "income", "chn", 1)
+  check("vmsb", c("chm", "chn", "pol"), "income", "pol", 1)
+  check("vdip", c("sea", "row"), "savingInvestment", "world", -1)
+  m$sparseState$data = d
+  m$sparseState$data$vmfb = d$vmfb[, , 3:1]
+  expect_error(g$checkBalance(), "vmfb")
+})

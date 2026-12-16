@@ -1,3 +1,34 @@
+# Arithmetic on R arrays is positional. Equal dimensions alone cannot
+# distinguish a permuted region or commodity axis from a valid account.
+.gtap_balance_axes = function(d) {
+  commodity = rownames(d$vcif)
+  region = dimnames(d$vcif)[[2L]]
+  activity = dimnames(d$makeb)[[2L]]
+  margin = rownames(d$vst)
+  factor = rownames(d$evfb)
+  check = function(fields, ...) {
+    expected = list(...)
+    for (field in fields) {
+      value = d[[field]]
+      axes = unname(dimnames(value))
+      if (is.null(dim(value)) && length(expected) == 1L) axes = list(names(value))
+      if (!identical(axes, expected) || any(!lengths(expected))) {
+        stop("Incompatible GTAP balance axes for ", field, call. = FALSE)
+      }
+    }
+  }
+  check(c("vcif", "vmsb", "vxsb", "vfob"), commodity, region, region)
+  check("vtmfsd", margin, commodity, region, region)
+  check("vst", margin, region)
+  check(c("makeb", "makes", "vdfb", "vmfb", "vdfp", "vmfp"),
+        commodity, activity, region)
+  check(c("evfb", "evfp"), factor, activity, region)
+  check(c("vmpb", "vmgb", "vmib", "vdpb", "vdgb", "vdib",
+          "vdpp", "vmpp", "vdgp", "vmgp", "vdip", "vmip"), commodity, region)
+  check(c("vdep", "save"), region)
+  invisible(NULL)
+}
+
 .gtap_balance = function(model, atol, rtol) {
   for (tol in list(atol, rtol)) {
     if (!is.numeric(tol) || length(tol) != 1L || !is.finite(tol) || tol < 0) {
@@ -10,6 +41,7 @@
     "vmpb", "vmgb", "vmib", "vdpb", "vdgb", "vdib",
     "vdpp", "vmpp", "vdgp", "vmgp", "vdip", "vmip", "evfb"
   ))
+  .gtap_balance_axes(d)
   # Summarize each identity in its own units. Report the cell with the
   # largest excess over its absolute plus relative tolerance.
   check = function(name, lhs, rhs) {
