@@ -1,0 +1,75 @@
+test_that("GTAP diagnostics catch unbalanced flows and preserve tariff units", {
+  d = gtapFixture()$gtapdata
+  d$makeb = d$makb
+  d$makes = d$maks
+  d$vtmfsd = d$vtwr
+  d$tms = d$vmsb
+  m = make_three_region_model()
+  m$sparseState$data = d
+  g = m$gtap()
+  checks = g$checkBalance()
+  expect_equal(nrow(checks), 7)
+  expect_true(all(checks$passed))
+  expect_error(g$checkBalance(rtol = -1), "tolerances")
+  m$sparseState$data$vmsb["chm", "chn", "pol"] = d$vcif["chm", "chn", "pol"] * 1.25
+  checks = g$checkBalance()
+  expect_false(checks$passed[1])
+  expect_equal(checks$coordinate[1], "chm,pol")
+  expect_equal(g$tariffShock("chm", "chn", "pol", 5), c('tms["chm","chn","pol"]' = 4))
+  expect_equal(unname(g$removeTariff("chm", "chn", "pol")), -20)
+  expect_error(g$tariffShock("chm", "chn", "pol", -130), "power")
+  expect_error(g$tariffShock("chm", "chn", "bad", 10), "coordinate")
+  m$sparseState$data$vcif[] = 0
+  expect_error(g$removeTariff("food", "chn", "pol"), "positive")
+})
+
+test_that("conditional supplies retain active price coefficients", {
+  path = tempfile(fileext = ".tab")
+  writeLines(c(
+    "Set good (one,two);",
+    "Coefficient (all,g,good) production(g);",
+    'Read production from file base header "MAKE";',
+    "Variable (all,g,good) cost(g);",
+    "Variable (all,g,good) price(g);",
+    "Equation link (all,g,good) price(g) = IF[production(g) gt 0,cost(g)];"
+  ), path)
+  for (engine in c("sparse", "legacy")) {
+    m = GEModel$new()
+    m$loadTablo(path)
+    m$loadData(list(base = list(make = c(1, 0))), engine)
+    m$setClosure("cost")
+    m$setShocks(c('cost["one"]' = 10, 'cost["two"]' = 10))
+    m$solveModel(iter = 1, steps = 1, engine = engine)
+    expect_equal(as.numeric(m$data$price), c(10, 0))
+  }
+})
+
+test_that("external GTAP v7 preserves homogeneity, incidence and database axes", {
+  path = Sys.getenv("GEMODELR_GTAP_V7_TAB")
+  skip_if(!file.exists(path), "Set GEMODELR_GTAP_V7_TAB to a local GTAP v7 file")
+  m = GEModel$new()
+  m$loadTablo(path)
+  g = m$gtap()
+  g$setStandardClosure()
+  db = gtapFixture()
+  run = function(shocks) {
+    m$loadData(db, engine = "sparse")
+    m$setShocks(shocks)
+    m$solveModel(iter = 1, steps = 1, engine = "sparse")
+    g$collectResults()
+  }
+  expect_lt(max(abs(unlist(run(NULL)))), 1e-8)
+  expect_true(all(g$checkBalance()$passed))
+  num = run(c("pfactwld[]" = 10))
+  expect_lt(max(abs(num$qgdp)), 1e-8)
+  expect_lt(max(abs(m$data$pds - 10)), 1e-8)
+  tariff = run(g$tariffShock("chm", "chn", "pol", 5))
+  expect_lt(tariff$qxs["chm", "chn", "pol"], 0)
+  expect_lt(abs(tariff$walraslack), 1e-8)
+  updated = g$updatedDatabase()
+  expect_identical(dimnames(updated$gtapdata$vmsb), dimnames(db$gtapdata$vmsb))
+  expect_equal(updated$gtapdata$vmsb, m$data$vmsb, ignore_attr = TRUE)
+  expect_false(identical(updated$gtapdata$vmsb, db$gtapdata$vmsb))
+  m$loadData(updated, engine = "sparse")
+  expect_equal(as.numeric(m$data$vmsb), as.numeric(updated$gtapdata$vmsb))
+})
