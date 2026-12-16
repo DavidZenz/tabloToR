@@ -328,3 +328,23 @@ test_that("invalid direct inputs cannot silently change a swapped scenario", {
     expect_equal(unname(m$solution['tax["south"]']), 2)
   }
 })
+
+test_that("a mixed closure keeps ordinary and percentage units across substeps", {
+  # q is an ordinary change. A 30-unit target at weight 1.5 implies six
+  # successive price changes of 20/6 percent. In the other direction,
+  # each absolute price increment is measured against its current base.
+  n = 6L
+  quantity = function(total) sum(100 * total / (100 * n + (0:(n - 1L)) * total))
+  expected = c('q["north"]' = quantity(44),
+               'tax["south"]' = 100 * ((1 + 0.2 / n)^n - 1),
+               'q["east"]' = 2 * quantity(-80))
+  for (engine in c("sparse", "legacy")) {
+    m = make_three_region_model(engine)
+    m$swapClosure("tax[south]", "q[south]")
+    m$setShocks(c("tax[north]" = 44, "q[south]" = 30, "tax[east]" = -80))
+    m$solveModel(iter = 2, steps = 3, engine = engine)
+    expect_equal(m$solution[names(expected)], expected, tolerance = 1e-10)
+    stock = c(100 + quantity(44), 230, 300 + 2 * quantity(-80))
+    expect_equal(as.numeric(m$data$stock), stock, tolerance = 1e-10)
+  }
+})

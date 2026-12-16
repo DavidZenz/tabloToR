@@ -211,6 +211,7 @@ test_that("GTAP cross-block swaps preserve compact projections and restart state
           expect_equal(as.numeric(m$compactOutput$qxs["chm", "chn", "pol"]), -1)
           expect_gt(m$compactOutput$tms["chm", "chn", "pol"], 0)
           expect_gt(reference[['tms["chm","chn","pol"]']], 0)
+          quota = reference
           m$saveState(checkpoint)
           restored = GEModel$new()
           restored$loadState(checkpoint)
@@ -228,4 +229,15 @@ test_that("GTAP cross-block swaps preserve compact projections and restart state
       }
     }
   }
+
+  # The legacy engine can run this small GTAP economy directly. Its
+  # solution order is independent of the sparse replacement columns.
+  m$setShocks(NULL)
+  m$loadData(db, "legacy")
+  do.call(m$swapClosure, cases$quota)
+  m$setShocks(c("qxs[chm,chn,pol]" = -1))
+  m$solveModel(iter = 1, steps = 1, engine = "legacy")
+  expect_setequal(names(m$solution), names(quota))
+  expect_lt(max(abs(m$solution[names(quota)] - quota)), 1e-6)
+  expect_equal(g$collectResults()$qxs["chm", "chn", "pol"], -1)
 })
