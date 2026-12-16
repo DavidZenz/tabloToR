@@ -3,6 +3,7 @@
 #include <cmath>
 #include <cstddef>
 #include <vector>
+#include <limits>
 
 #include "tablo-sparse-lu.h"
 
@@ -297,6 +298,19 @@ Rcpp::List GEModelR_eliminate_blocks(SEXP matrix_sexp, Rcpp::NumericVector rhs,
     }
     product_upper += static_cast<double>(left_count) * right_count;
   }
+  // Bound fill before appending Schur products. Allow for vector growth
+  // and a second copy while constructing the compressed matrix.
+  const double upper = triplets.size() + product_upper;
+  const double product_bytes = 3.0 * sizeof(TabloTriplet) * upper;
+  if (!std::isfinite(upper) || upper > std::numeric_limits<int>::max()) {
+    Rcpp::stop("Structured elimination fill exceeds sparse index capacity");
+  }
+  if (row_group.hasAttribute("product_budget")) {
+    double budget = Rcpp::as<double>(row_group.attr("product_budget"));
+    if (!std::isfinite(budget) || product_bytes > budget) {
+      Rcpp::stop("Structured elimination fill exceeds the memory budget");
+    }
+  }
   Rcpp::NumericVector reduced_rhs(kept_rows, 0.0);
   for (int pos = 0; pos < n; ++pos) {
     if (row_group[pos] < 0) reduced_rhs[row_keep[pos]] = rhs[pos];
@@ -382,6 +396,7 @@ Rcpp::List GEModelR_eliminate_blocks(SEXP matrix_sexp, Rcpp::NumericVector rhs,
     Rcpp::_["rhs"] = reduced_rhs,
     Rcpp::_["kept_dimension"] = kept_rows,
     Rcpp::_["reduced_nnz"] = static_cast<double>(triplets.size()),
+    Rcpp::_["product_bytes"] = product_bytes,
     Rcpp::_["left_nnz"] = static_cast<double>(left.size()),
     Rcpp::_["right_nnz"] = static_cast<double>(right.size()),
     Rcpp::_["product_upper"] = product_upper,

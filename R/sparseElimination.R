@@ -190,6 +190,7 @@ sparse_gtap_elimination_partition = function(index, state) {
     error = function(error) NULL
   )
   list(
+    swap_columns = match(index$swaps$column, index$column_order),
     row_group = first$row_group,
     column_group = first$column_group,
     n_groups = first$n_groups,
@@ -204,6 +205,34 @@ sparse_gtap_elimination_partition = function(index, state) {
       error = function(error) NULL
     )
   )
+}
+
+# Keep a replacement in its original slot when its nonzeros are local.
+# A cross-block column instead stays in the reduced system with its paired
+# equation. If the permutation lacks such a pair, retain that local block.
+.sparse_match_swapped_columns = function(A, rows, columns, swapped) {
+  swapped = swapped[!is.na(swapped)]
+  local = swapped[columns[swapped] >= 0L]
+  retained = integer()
+  for (j in local) {
+    first = A@p[j] + 1L
+    last = A@p[j + 1L]
+    group = columns[j]
+    if (group < 0L) next
+    if (first <= last) {
+      neighbors = rows[A@i[first:last] + 1L]
+      if (all(neighbors < 0L | neighbors == group)) next
+    }
+    if (rows[j] == group) {
+      rows[j] = columns[j] = -1L
+    } else {
+      rows[rows == group] = -1L
+      columns[columns == group] = -1L
+    }
+    retained = c(retained, group)
+  }
+  list(rows = rows, columns = columns, swapped = length(local),
+       retained = length(unique(retained)))
 }
 
 sparse_btf_solve = function(A, rhs, lu_order = 3L) {
@@ -343,6 +372,14 @@ sparse_exact_structured_solve = function(A, rhs, partition,
     }
     row_group = stage$row_group[original_rows]
     column_group = stage$column_group[original_columns]
+    matched = .sparse_match_swapped_columns(
+      current_A, row_group, column_group,
+      if (length(partition$swap_columns)) {
+        match(partition$swap_columns, original_columns)
+      } else integer()
+    )
+    row_group = matched$rows
+    column_group = matched$columns
     effective = tryCatch(
       sparse_compact_elimination_partition(
         row_group, column_group, stage$n_groups
@@ -360,6 +397,9 @@ sparse_exact_structured_solve = function(A, rhs, partition,
       stage_diagnostics[[stage_id]] = list(applied = FALSE,
                                            reason = "empty")
       next
+    }
+    if (length(partition$product_budget)) {
+      attr(effective$row_group, "product_budget") = partition$product_budget
     }
     result = tryCatch(
       compiled$eliminate(
@@ -393,6 +433,9 @@ sparse_exact_structured_solve = function(A, rhs, partition,
         )
         next
       }
+      if (length(partition$product_budget)) {
+        attr(effective$row_group, "product_budget") = partition$product_budget
+      }
       result = tryCatch(
         compiled$eliminate(
           current_A, current_rhs, effective$row_group,
@@ -421,6 +464,11 @@ sparse_exact_structured_solve = function(A, rhs, partition,
     )
     stage_diagnostics[[stage_id]] = list(
       applied = TRUE, eliminated_groups = effective$n_groups,
+      swapped_columns = matched$swapped,
+      unmatched_groups = matched$retained,
+      eliminated_dimension = nrow(current_A) - result$kept_dimension,
+      fill_ratio = length(result$A@x) / max(1, length(current_A@x)),
+      estimated_product_bytes = result$product_bytes,
       reduced_dimension = result$kept_dimension,
       reduced_nnz = length(result$A@x),
       singular_groups = length(singular)

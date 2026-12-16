@@ -62,6 +62,23 @@
   xor(variable$exogenous, positions %in% variable$exceptions)
 }
 
+# Dropping overrides on a data reload or a new base closure must also
+# remove explicit shocks on the coordinates that become endogenous.
+.closure_retire_shocks = function(model, exogenous_variables) {
+  retired_variables = setdiff(c(model$closure,
+    sub("\\[.*$", "", model$.closureSwaps$exo)), exogenous_variables)
+  explicit = model$explicitShocks
+  if (length(retired_variables) && length(explicit$labels)) {
+    shock_variables = tolower(sub("\\[.*$", "", trimws(explicit$labels)))
+    keep = !shock_variables %in% retired_variables
+    if (any(!keep)) {
+      sparse_set_shocks_state(model, list(labels = explicit$labels[keep],
+                                         values = explicit$values[keep]))
+    }
+  }
+  invisible(NULL)
+}
+
 .closure_swap = function(model, makeEndogenous, makeExogenous) {
   .gemodelr_require_runtime(model, "swapClosure", model$loadedEngine)
   if (!length(model$closure)) stop("Call setClosure() before swapClosure()", call. = FALSE)
@@ -95,6 +112,7 @@
   replacement = sparse_rebuild_columns(index, model$closure, swaps)
   if (identical(model$loadedEngine, "sparse")) model$sparseIndex = replacement
   model$.closureSwaps = swaps
+  model$sparseState$.emission_cache = NULL
   model$sparseState$.solver_cache = list()
   model$solution = numeric()
   model$compactOutput = list()

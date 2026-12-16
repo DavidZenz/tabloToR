@@ -18,6 +18,8 @@ test_that("GTAP diagnostics catch unbalanced flows and preserve tariff units", {
   expect_equal(g$tariffShock("chm", "chn", "pol", 5), c('tms["chm","chn","pol"]' = 4))
   expect_equal(unname(g$removeTariff("chm", "chn", "pol")), -20)
   expect_error(g$tariffShock("chm", "chn", "pol", -130), "power")
+  expect_error(g$tariffShock("chm", "chn", "pol", NULL), "percentagePoints")
+  expect_equal(length(g$tariffShock(c("chm", "food"), "chn", c("row", "pol"), 5)), 4)
   expect_error(g$tariffShock("chm", "chn", "bad", 10), "coordinate")
   m$sparseState$data$vcif[] = 0
   expect_error(g$removeTariff("food", "chn", "pol"), "positive")
@@ -72,4 +74,31 @@ test_that("external GTAP v7 preserves homogeneity, incidence and database axes",
   expect_false(identical(updated$gtapdata$vmsb, db$gtapdata$vmsb))
   m$loadData(updated, engine = "sparse")
   expect_equal(as.numeric(m$data$vmsb), as.numeric(updated$gtapdata$vmsb))
+})
+
+test_that("GTAP partial production and bilateral swaps agree across sparse backends", {
+  path = Sys.getenv("GEMODELR_GTAP_V7_TAB")
+  skip_if(!file.exists(path), "Set GEMODELR_GTAP_V7_TAB to a local GTAP v7 file")
+  m = GEModel$new()
+  m$loadTablo(path)
+  g = m$gtap()
+  g$setStandardClosure()
+  for (swap in list(c("ams[chm,chn,pol]", "qxs[chm,chn,pol]"),
+                    c("tfm[chm,food,pol]", "pfm[chm,food,pol]"),
+                    c("qe[capital,pol]", "rorc[pol]"))) {
+    compare = function(backend) {
+      m$loadData(gtapFixture(), "sparse")
+      m$swapClosure(swap[1], swap[2])
+      m$setShocks(g$tariffShock("chm", "chn", "pol", 5))
+      m$solveModel(iter = 1, steps = 1, engine = "sparse",
+                   backend = backend, postsim = FALSE)
+      m$solution
+    }
+    reference = compare("Matrix")
+    for (backend in c("StructuredSchur", "StructuredSchurFGMRES")) {
+      trial = compare(backend)
+      expect_identical(names(reference), names(trial))
+      expect_lt(max(abs(reference - trial)), 1e-6)
+    }
+  }
 })

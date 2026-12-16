@@ -62,3 +62,16 @@ test_that("scalar assembly and vectorization agree under partial closure", {
   }
   expect_equal(run(TRUE), run(FALSE))
 })
+
+test_that("a reload drops only shocks on retired swapped coordinates", {
+  for (engine in c("sparse", "legacy")) {
+    m = make_three_region_model(engine)
+    m$swapClosure("tax[south]", "q[south]")
+    m$setShocks(c('tax["north"]' = 2, 'q["south"]' = 3))
+    m$loadData(three_region_input_data(), engine)
+    expect_length(m$.closureSwaps, 0)
+    expect_identical(m$explicitShocks$labels, 'tax["north"]')
+    solve_three_region_once(m, engine)
+    expect_equal(as.numeric(m$solution), c(2, 0, 0))
+  }
+})

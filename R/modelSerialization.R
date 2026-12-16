@@ -1058,6 +1058,14 @@
     )
   }
 
+  if (length(payload$swaps) && length(solution_names)) {
+    expected = sparse_endogenous_labels(.closure_index(restored))
+    matches = if (identical(payload$engine, "sparse")) {
+      identical(solution_names, expected)
+    } else setequal(.legacy_label_key(solution_names), expected)
+    if (!matches) .serialization_stop("solution labels do not match coordinate closure")
+  }
+
   level_fields = names(payload$levels)
   accepted_data_template = if (identical(payload$engine, "sparse")) {
     sparse_materialize_labels(

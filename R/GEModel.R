@@ -311,6 +311,7 @@ GEModel = setRefClass(
       basicChangeVariables <<- prepared$basic_change_variables
       variables <<- prepared$variables
       tabloStatements <<- prepared$statements
+      if (length(.closureSwaps)) .closure_retire_shocks(.self, closure)
       .closureSwaps <<- list()
       sparseSpec <<- prepared$sparse_spec
       sourceData <<- prepared$source_data
@@ -424,6 +425,7 @@ GEModel = setRefClass(
         )
       })
 
+      if (length(.closureSwaps)) .closure_retire_shocks(.self, closure)
       .closureSwaps <<- list()
       data <<- prepared$data
       variableValues <<- prepared$variable_values

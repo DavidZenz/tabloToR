@@ -17,10 +17,10 @@
   data
 }
 
-.gtap_standard_closure = function(model) {
+.gtap_standard_variables = function() {
   # GTAP v7 technology, endowments, policy instruments, slack variables
   # and world factor-price numeraire.
-  exogenous = c(
+  c(
     "pfactwld", "pop", "qe", "qesf", "dpgov", "dppriv", "dpsave", "au",
     "profitslack", "incomeslack", "psaveslack", "cgdslack", "endwslack",
     "tradslack", "tm", "tms", "tx", "txs", "to", "tinc", "tfd", "tfm",
@@ -32,7 +32,6 @@
     paste0("ao", c("all", "reg", "sec")),
     paste0("ava", c("all", "reg", "sec"))
   )
-  model$setClosure(exogenous)
 }
 
 .gtap_tariff = function(model, commodity, source, destination, points) {
@@ -69,7 +68,8 @@
     }
     target = power + points / 100
   }
-  if (any(!is.finite(power) | !is.finite(target) | target <= 0)) {
+  if (any(!is.finite(power) | power <= 0 | !is.finite(target) | target <= 0 |
+          !is.finite(100 * (target / power - 1)))) {
     stop("Invalid tariff power", call. = FALSE)
   }
   labels = sprintf('tms["%s","%s","%s"]', axes[[1]][grid[[1]]],
@@ -109,8 +109,9 @@
 .gtap_helpers = function(model) {
   force(model)
   list(
-    setStandardClosure = function() .gtap_standard_closure(model),
+    setStandardClosure = function() model$setClosure(.gtap_standard_variables()),
     tariffShock = function(commodity, source, destination, percentagePoints) {
+      if (is.null(percentagePoints)) stop("Supply percentagePoints or use removeTariff()")
       .gtap_tariff(model, commodity, source, destination, percentagePoints)
     },
     removeTariff = function(commodity, source, destination) {
