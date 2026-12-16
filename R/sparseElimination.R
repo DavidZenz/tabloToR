@@ -513,8 +513,13 @@ sparse_exact_structured_solve = function(A, rhs, partition,
     }
     # Elimination preserves the residual on the kept rows, but can
     # increase the RHS norm. Budget its relative error in original units.
-    tolerance = getOption("GEModelR.sparse.schur_tolerance",
-                          if (length(partition$swap_columns)) 1e-10 else 2e-7)
+    requested_tolerance = getOption("GEModelR.sparse.schur_tolerance")
+    tolerance = if (!is.null(requested_tolerance)) requested_tolerance else 2e-7
+    if (!is.numeric(tolerance) || length(tolerance) != 1L ||
+        !is.finite(tolerance) || tolerance <= 0) {
+      stop("GEModelR.sparse.schur_tolerance must be a positive finite number",
+           call. = FALSE)
+    }
     if (length(records)) {
       growth = max(1, sparse_relative_l2(current_rhs, rhs))
       limit = getOption("GEModelR.sparse.structured_residual_tolerance", 2e-7)
@@ -530,6 +535,9 @@ sparse_exact_structured_solve = function(A, rhs, partition,
       restart = getOption("GEModelR.sparse.schur_restart", 80L),
       max_iterations = getOption("GEModelR.sparse.schur_max_iterations", 500L),
       tolerance = tolerance,
+      iteration_tolerance = if (is.null(requested_tolerance)) {
+        min(tolerance, 1e-12)
+      } else tolerance,
       true_residual_frequency = getOption(
         "GEModelR.sparse.schur_true_residual_frequency", 1L
       )

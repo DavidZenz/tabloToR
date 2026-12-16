@@ -664,7 +664,7 @@ sparse_exact_schur_solve = function(
     global_group = local_count + region_count, lu_order = 3L,
     region_batch_size = 8L, panel_size = 64L, restart = 80L,
     max_iterations = 500L, tolerance = 2e-7,
-    true_residual_frequency = 1L) {
+    true_residual_frequency = 1L, iteration_tolerance = tolerance) {
   .identity_guard_old_options(
     "tabloToR.sparse.schur_refinement_iterations"
   )
@@ -684,9 +684,12 @@ sparse_exact_schur_solve = function(
     rhs = rhs, lu_order = lu_order, region_batch_size = region_batch_size,
     panel_size = panel_size
   )
+  # A scaled Schur residual can hide substantial errors in large flows.
+  # Aim for a more accurate iterate without changing the acceptance test
+  # on the reconstructed, unscaled system.
   reduced = sparse_schur_fgmres(
     system, system$reduced_rhs, restart = restart,
-    max_iterations = max_iterations, tolerance = tolerance,
+    max_iterations = max_iterations, tolerance = iteration_tolerance,
     preconditioner = function(value, iteration) {
       sparse_exact_schur_apply_preconditioner(system, value)
     }, true_residual_frequency = true_residual_frequency
@@ -729,6 +732,7 @@ sparse_exact_schur_solve = function(
     }
   }
   diagnostics = system[["diagnostics"]]
+  diagnostics$iteration_tolerance = iteration_tolerance
   diagnostics$reduced_converged = reduced$converged
   diagnostics$reduced_iterations = reduced$iterations
   diagnostics$reduced_residual_history = reduced$residual_history

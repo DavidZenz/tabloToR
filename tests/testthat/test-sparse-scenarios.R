@@ -117,6 +117,13 @@ test_that("a surviving cross-commodity swap keeps Schur groups independent", {
   result = sparse_exact_structured_solve(A, rhs, partition, reduced_solver = "schur")
   expect_equal(result$solution, 1:8, tolerance = 1e-9)
   expect_equal(result$reduced_diagnostics$global_swap_pairs, 1)
+  expect_equal(result$reduced_diagnostics$iteration_tolerance, 1e-12)
+  withr::local_options(list(GEModelR.sparse.schur_tolerance = 1e-8))
+  tuned = sparse_exact_structured_solve(A, rhs, partition, reduced_solver = "schur")
+  expect_equal(tuned$reduced_diagnostics$iteration_tolerance, 1e-8)
+  options(GEModelR.sparse.schur_tolerance = c(1e-5, 1e-7))
+  expect_error(sparse_exact_structured_solve(A, rhs, partition,
+    reduced_solver = "schur"), "positive finite")
 })
 
 test_that("Schur elimination measures reduced errors in original RHS units", {
@@ -140,4 +147,34 @@ test_that("Schur elimination measures reduced errors in original RHS units", {
   expect_lte(result$reduced_diagnostics$reduced_tolerance, 2e-10)
   expect_lt(sparse_true_residual(A, result$solution, rhs)$relative_l2, 2e-7)
   expect_equal(result$solution, solve(dense, rhs), tolerance = 1e-9)
+})
+
+test_that("cached equation layouts reevaluate changing guards on every solve", {
+  path = withr::local_tempfile(fileext = ".tab")
+  writeLines(c(
+    "Set reg (a,b);", "Coefficient (all,r,reg) gate(r);",
+    'Read gate from file base header "FLAG";',
+    "Variable (change)(all,r,reg) tax(r);",
+    "Variable (change)(all,r,reg) q(r);",
+    "Equation change (all,r,reg) q(r) = IF[gate(r) gt 0,2 * tax(r),tax(r)];",
+    "Update (all,r,reg)(change) gate(r) = tax(r);"
+  ), path)
+  run = function(cache, vectorize) {
+    withr::local_options(list(GEModelR.sparse.cache_positions = cache,
+                              GEModelR.sparse.vectorized = vectorize))
+    m = GEModel$new()
+    m$loadTablo(path)
+    m$setClosure("tax")
+    m$loadData(list(base = list(flag = c(1, -1))), "sparse")
+    lapply(c(-2, 2, -3, 4), function(x) {
+      m$setShocks(c("tax[a]" = x, "tax[b]" = -x))
+      m$solveModel(iter = 1, steps = 1, engine = "sparse", diagnostics = TRUE)
+      list(q = m$data$q, gate = m$data$gate)
+    })
+  }
+  reference = run(FALSE, FALSE)
+  expect_equal(as.numeric(reference[[1]]$q), c(-4, 2))
+  expect_equal(as.numeric(reference[[2]]$q), c(2, -4))
+  expect_equal(run(FALSE, TRUE), reference)
+  expect_equal(run(TRUE, TRUE), reference)
 })
