@@ -253,6 +253,8 @@ test_that("current documentation and compatibility surfaces use GEModelR", {
   expect_identical(methods$signature[methods$name == "swapClosure"],
                    "makeEndogenous,makeExogenous")
   expect_identical(methods$signature[methods$name == "gtap"], "")
+  expect_identical(methods$signature[methods$name == "estimateMemory"],
+                   "engine,postsim,backend")
   expect_identical(methods$name, c(
     "gtap", "swapClosure", "estimateMemory", "generateSolution", "loadData", "loadTablo",
     "setClosure", "setMemoryBudget", "setShocks", "solveModel",

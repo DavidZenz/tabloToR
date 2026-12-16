@@ -38,6 +38,15 @@ test_that("public Schur memory guards reject known dense storage before assembly
   model$setShocks(c("a[c1,r1]" = 1, "b[i1,r1]" = 1, "d[]" = 1))
   partition = function(index, state) list(stages = list(NULL),
     external = sparse_external_block_partition(index, state))
+  generic = model$estimateMemory("sparse", FALSE)
+  before = model$lastDiagnostics
+  reported = with_mocked_bindings(
+    model$estimateMemory("sparse", FALSE, backend = "StructuredSchurFGMRESCpp"),
+    sparse_gtap_elimination_partition = partition, .package = "GEModelR")
+  expect_identical(model$lastDiagnostics, before)
+  expect_gt(reported$estimated_peak_bytes, generic$estimated_peak_bytes)
+  expect_error(model$estimateMemory("sparse", FALSE, backend = "missing"),
+               class = "GEModelR_validation_error")
   estimate = NULL
   check = sparse_check_budget
   with_mocked_bindings(
@@ -50,6 +59,8 @@ test_that("public Schur memory guards reject known dense storage before assembly
       check(value, budget)
     }, .package = "GEModelR")
   expect_gte(estimate$estimated_peak_bytes, 16 * 768^2)
+  expect_identical(estimate$estimated_peak_bytes, reported$estimated_peak_bytes)
+  expect_identical(estimate$estimated_schur_bytes, reported$estimated_schur_bytes)
   expect_false(isTRUE(model$lastDiagnostics$accepted_numerical_state))
 })
 

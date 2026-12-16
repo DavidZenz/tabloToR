@@ -3374,6 +3374,12 @@ sparse_estimate_memory = function(model, index, engine = "sparse",
     # Old and replacement layouts may coexist during a transaction.
     metadata_bytes = metadata_bytes + 2 * (metadata_bytes + 64 * triplets)
   }
+  if (!is.null(structured_partition)) {
+    # The top-level row and column vectors alias the first stage.
+    layout = structured_partition
+    if (length(layout$stages)) layout$row_group = layout$column_group = NULL
+    metadata_bytes = metadata_bytes + as.numeric(object.size(layout))
+  }
   schur = sparse_schur_memory(structured_partition, backend)
   # Keep the assembled matrix, scaled copy and extracted sparse blocks live
   # alongside the factors. Prepared-factor construction can briefly hold both
@@ -3409,10 +3415,9 @@ sparse_check_budget = function(estimate, budget) {
   if (estimate$estimated_peak_bytes > budget) {
     stop(sprintf(
       paste(
-        "Sparse preflight estimates %.2f GB peak allocation,",
-        "above the configured %.2f GB budget.",
-        "Increase setMemoryBudget(), reduce retained outputs,",
-        "or use a smaller closure/data slice."
+        "Sparse preflight estimates %.3g GiB peak allocation,",
+        "above the configured %.3g GiB budget.",
+        "Use a smaller model or raise setMemoryBudget() if memory permits."
       ),
       estimate$estimated_peak_bytes / 1024^3, budget / 1024^3
     ), call. = FALSE)
@@ -3653,10 +3658,8 @@ sparse_solve_one_step = function(state, model, index, shocks, backend,
     "Set reduction to 'auto', 'off', or 'on'"
   )
   backend = .gemodelr_match_arg(
-    backend, c(
-      "Matrix", "SuiteSparse", "SparseM", "StructuredSchur",
-      "StructuredSchurFGMRES", "StructuredSchurFGMRESCpp"
-    ), "solveModel", "backend", "Choose a registered sparse backend ID"
+    backend, .sparse_backend_ids, "solveModel", "backend",
+    "Choose a registered sparse backend ID"
   )
   if (identical(backend, "Matrix")) {
     .identity_guard_old_options("tabloToR.sparse.lu_order")
@@ -3762,23 +3765,13 @@ sparse_solve_one_step = function(state, model, index, shocks, backend,
       index$equation_count, index$endogenous_count
     ), call. = FALSE)
   }
-  structured_partition = NULL
-  if (backend %in% c("StructuredSchur", "StructuredSchurFGMRES")) {
-    if (!exists("sparse_gtap_elimination_partition", mode = "function")) {
-      stop("Structured sparse elimination helpers are unavailable",
-           call. = FALSE)
-    }
-    index$column_order = sparse_lhs_column_order(index, state)
-    if (is.null(index$column_order)) {
-      stop("StructuredSchur backend could not construct a column order",
-           call. = FALSE)
-    }
-    structured_partition = sparse_gtap_elimination_partition(index, state)
-  }
-  estimate = sparse_estimate_memory(
-    model, index, budget = budget, postsim = postsim, state = state,
-    backend = requested_backend, structured_partition = structured_partition
+  prepared = .sparse_memory_preflight(
+    model, index, state, budget, postsim, requested_backend
   )
+  index = prepared$index
+  structured_partition = prepared$partition
+  estimate = prepared$estimate
+  prepared = NULL
   sparse_check_budget(estimate, budget)
   if (length(budget) && !is.null(structured_partition)) {
     structured_partition$product_budget = budget -

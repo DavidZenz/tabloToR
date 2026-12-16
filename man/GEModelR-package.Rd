@@ -50,8 +50,9 @@ The supported reference-class methods are:
   \item{\code{gtap()}}{Return GTAP v7 helper functions bound to this model.}
   \item{\code{setMemoryBudget(bytes)}}{Set this instance's sparse memory
     budget in bytes.}
-  \item{\code{estimateMemory(engine = c("legacy", "sparse"), postsim = TRUE)}}{Estimate
-    memory requirements for the selected runtime.}
+  \item{\code{estimateMemory(engine = c("legacy", "sparse"), postsim = TRUE, backend = "Matrix")}}{Estimate
+    memory requirements for the selected runtime. Pass the same sparse
+    backend as in \code{solveModel()} to include its workspace estimates.}
   \item{\code{solveModel(iter = 3, steps = c(1, 3), engine = c("legacy", "sparse"), postsim = TRUE, diagnostics = FALSE, output = c("full", "compact"), variables = NULL, dimensions = NULL, backend = "Matrix", reduction = c("auto", "off", "on"), memory_budget = NULL)}}{Solve
     with an explicit engine and, for the sparse engine, an independent
     requested backend.}

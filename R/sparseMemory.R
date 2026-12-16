@@ -1,3 +1,28 @@
+.sparse_backend_ids = c(
+  "Matrix", "SuiteSparse", "SparseM", "StructuredSchur",
+  "StructuredSchurFGMRES", "StructuredSchurFGMRESCpp"
+)
+
+# Share partition construction and accounting between the public estimate
+# and the budget check. An estimate never assembles or factors the system.
+.sparse_memory_preflight = function(model, index, state, budget, postsim, backend) {
+  partition = NULL
+  if (backend %in% c("StructuredSchur", "StructuredSchurFGMRES",
+                     "StructuredSchurFGMRESCpp")) {
+    index$column_order = sparse_lhs_column_order(index, state)
+    if (is.null(index$column_order)) {
+      stop("StructuredSchur backend could not construct a column order",
+           call. = FALSE)
+    }
+    partition = sparse_gtap_elimination_partition(index, state)
+  }
+  estimate = sparse_estimate_memory(
+    model, index, budget = budget, postsim = postsim, state = state,
+    backend = backend, structured_partition = partition
+  )
+  list(index = index, partition = partition, estimate = estimate)
+}
+
 # Simultaneously live storage for the structured Schur construction. Counts
 # use the original partition, conservatively including rows later eliminated.
 # Sparse LU fill remains an estimate; dense blocks and worker buffers are

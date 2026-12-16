@@ -18,7 +18,12 @@ model$setMemoryBudget(budget)
 baseline = g$checkBalance()
 print(baseline)
 if (any(!baseline$passed)) warning("Inspect input balance discrepancies before interpreting scenarios")
-print(model$estimateMemory("sparse")$endogenous_positions)
+plan = model$estimateMemory("sparse", postsim = FALSE, backend = backend)
+print(c(endogenous = plan$endogenous_positions,
+        peakGiB = plan$estimated_peak_bytes / 1024^3, budgetGiB = budget / 1024^3))
+if (plan$estimated_peak_bytes > budget) {
+  stop("The selected backend exceeds the configured budget before assembly")
+}
 run = function(shocks) {
   model$setShocks(shocks)
   model$solveModel(iter = 1, steps = 1, engine = "sparse", backend = backend,

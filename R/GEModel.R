@@ -480,12 +480,16 @@ GEModel = setRefClass(
       sparse_set_memory_budget_state(.self, bytes)
     },
     estimateMemory = function(engine = c("legacy", "sparse"),
-                              postsim = TRUE) {
+                              postsim = TRUE, backend = "Matrix") {
       engine = .gemodelr_match_arg(
         engine, c("legacy", "sparse"), "estimateMemory", "engine",
         "Call estimateMemory() with engine = 'legacy' or engine = 'sparse'"
       )
       .gemodelr_require_runtime(.self, "estimateMemory", engine)
+      backend = .gemodelr_match_arg(
+        backend, if (engine == "sparse") .sparse_backend_ids else "Matrix",
+        "estimateMemory", "backend", "Use a sparse backend ID with engine = 'sparse'"
+      )
       if (!is.logical(postsim) || length(postsim) != 1L || is.na(postsim)) {
         .gemodelr_abort_validation(
           "postsim must be one non-missing logical value",
@@ -504,14 +508,13 @@ GEModel = setRefClass(
                           loaded_engine = loadedEngine)
           )
         }
+        state = sparse_make_state(sparse_state_data(sparseState))
+        state$data[intersect(names(state$data), sparseSpec$post_fields)] = NULL
         idx = sparse_rebuild_columns(sparseIndex, closure, .closureSwaps)
-        idx = sparse_select_simulation_index(
-          idx, sparseSpec, sparseState, postsim = postsim
-        )
-        return(sparse_estimate_memory(
-          .self, idx, engine = engine, budget = memoryBudget,
-          postsim = postsim, state = sparseState
-        ))
+        idx = sparse_select_simulation_index(idx, sparseSpec, state, postsim)
+        return(.sparse_memory_preflight(
+          .self, idx, state, memoryBudget, postsim, backend
+        )$estimate)
       }
       list(
         engine = "legacy",
