@@ -536,21 +536,22 @@
 }
 
 .serialization_model_shocks = function(model) {
-  explicit = model$explicitShocks
-  if (length(explicit)) {
-    return(sparse_normalize_shocks(explicit))
-  }
-  if (identical(model$loadedEngine, "sparse") &&
-      is.environment(model$sparseState) && length(model$sparseIndex)) {
-    resolved = sparse_resolve_shocks(
-      model, model$sparseState, model$sparseIndex
-    )
-    return(list(
-      labels = as.character(resolved$labels),
-      values = as.numeric(resolved$values)
-    ))
-  }
-  sparse_normalize_shocks(model$shocks)
+  # The last legacy solve populates model$shocks with a dense working
+  # vector. The next solve can have a different live input, even before
+  # the first solve or after direct replacement of variableValues.
+  index = .closure_index(model)
+  source = if (identical(model$loadedEngine, "legacy")) {
+    input = .legacy_shock_input(model)
+    if (!length(model$closure) && length(input$labels)) {
+      # Legacy models can infer whole exogenous variables from their shocks.
+      # Keep the saved declaration empty so later shocks can still change it.
+      owners = vapply(input$labels, function(label) sparse_parse_label(label)$name, "")
+      index = sparse_rebuild_columns(index, unique(owners))
+    }
+    list(explicitShocks = input)
+  } else model
+  resolved = sparse_resolve_shocks(source, model$sparseState, index)
+  sparse_normalize_shocks(list(labels = resolved$labels, values = resolved$values))
 }
 
 .serialization_atomic_save_rds = function(object, file,
@@ -924,7 +925,18 @@
     numeric_updates = Filter(function(update) {
       is.null(update$mapping) && is.double(payload$levels[[update$target$name]])
     }, reconstructed_updates)
-    unique(c(available_variables, vapply(numeric_updates, function(update) {
+    # Sparse exogenous variables with no shock keep the original logical
+    # NA array. Only accept that exact template for untouched variables.
+    untouched = vapply(available_variables, function(name) {
+      value = payload$levels[[name]]
+      if (!is.logical(value) || !identical(value, rebuilt_levels[[name]]) ||
+          !all(is.na(value)) || !identical(payload$engine, "sparse")) return(FALSE)
+      index = restored$sparseIndex
+      variable = index$variables[[index$variable_by_name[[name]]]]
+      !length(payload$accepted$solution) ||
+        (isTRUE(variable$exogenous) && !length(variable$exceptions))
+    }, logical(1))
+    unique(c(available_variables[!untouched], vapply(numeric_updates, function(update) {
       update$target$name
     }, "")))
   } else character()
@@ -1009,32 +1021,18 @@
       "closure contains variables absent from the reconstructed model"
     )
   }
-  shock_variables = vapply(
-    payload$shocks$labels,
-    function(label) {
-      tryCatch(
-        sparse_parse_label(label)$name,
-        error = function(error) {
-          .serialization_stop(sprintf(
-            "shock label is invalid: %s", conditionMessage(error)
-          ))
-        }
-      )
-    },
-    character(1)
-  )
-  if (length(payload$swaps)) {
-    index = .closure_index(restored)
-    coords = .closure_coordinates(payload$shocks$labels, index)
-    if (any(!xor(coords$exogenous, coords$label %in%
-                 c(payload$swaps$endo, payload$swaps$exo)))) {
+  if (length(payload$shocks$labels)) {
+    coords = tryCatch(
+      .closure_coordinates(payload$shocks$labels, .closure_index(restored)),
+      error = function(error) {
+        .serialization_stop(sprintf("shock label is invalid: %s", conditionMessage(error)))
+      }
+    )
+    infer_legacy = identical(payload$engine, "legacy") && !length(payload$closure)
+    if (!infer_legacy && any(!xor(coords$exogenous, coords$label %in%
+                                  c(payload$swaps$endo, payload$swaps$exo)))) {
       .serialization_stop("shock labels are outside the reconstructed model closure")
     }
-  } else if (length(shock_variables) &&
-      any(!shock_variables %in% payload$closure)) {
-    .serialization_stop(
-      "shock labels are outside the reconstructed model closure"
-    )
   }
 
   expected_solution_length = if (identical(payload$engine, "sparse")) {

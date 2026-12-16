@@ -445,7 +445,7 @@ GEModel = setRefClass(
       if (identical(loadedEngine, "legacy") &&
           length(normalized$labels)) {
         tryCatch(
-          legacy_resolve_model_labels(data, normalized$labels, "Shock"),
+          .closure_coordinates(normalized$labels, .closure_index(.self)),
           error = function(error) {
             .gemodelr_abort_validation(
               sprintf("Invalid shock label: %s", conditionMessage(error)),
@@ -619,7 +619,7 @@ GEModel = setRefClass(
 
       #browser()
 
-      data$eqcoeff = Matrix::sparseMatrix(
+      coefficients = Matrix::sparseMatrix(
         i = iNumbers,
         j = jNumbers,
         x = xValues,
@@ -631,11 +631,8 @@ GEModel = setRefClass(
       )
 
 
-      bigMatrix = data$eqcoeff[, setdiff(colnames(data$eqcoeff), names(shocks)), drop = FALSE]
-
-      #browser()
-
-      smallMatrix = data$eqcoeff[, names(shocks), drop  = FALSE]
+      bigMatrix = coefficients[, setdiff(colnames(coefficients), names(shocks)), drop = FALSE]
+      smallMatrix = coefficients[, names(shocks), drop = FALSE]
 
       # ### Do backsolving first
       # bigMatrix2 = as(bigMatrix, 'TsparseMatrix')

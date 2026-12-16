@@ -1043,46 +1043,63 @@ legacy_apply_labeled_values = function(data, values) {
   data
 }
 
+# Aggregate aliases after resolving their positions. Check the sum before
+# dropping cancellations or testing whether a nonzero shock is exogenous.
+.shock_totals = function(keys, values) {
+  if (length(keys) != length(values)) {
+    stop("Shock labels and values must have the same length", call. = FALSE)
+  }
+  first = which(!duplicated(keys))
+  if (length(first) < length(keys)) {
+    group = match(keys, keys[first])
+    values = vapply(split(values, group), sum, numeric(1), USE.NAMES = FALSE)
+  }
+  if (any(!is.finite(values))) {
+    stop("Combined shock values must be finite", call. = FALSE)
+  }
+  keep = values != 0
+  list(first = first[keep], values = as.numeric(values[keep]))
+}
+
+.legacy_shock_input = function(model) {
+  if (length(model$explicitShocks)) return(model$explicitShocks)
+  if (length(model$.closureSwaps)) {
+    return(sparse_shocks_from_variable_values(model, .closure_index(model)))
+  }
+  pieces = lapply(names(model$variableValues), function(name) {
+    toVector(model$variableValues[[name]], name)
+  })
+  sparse_normalize_shocks(do.call(c, pieces))
+}
+
 legacy_resolve_shocks = function(model) {
-  explicit = model$explicitShocks
-  if (!length(explicit) && length(model$.closureSwaps)) {
-    explicit = sparse_shocks_from_variable_values(model, .closure_index(model))
-  }
-  if (!length(explicit)) {
-    pieces = lapply(names(model$variableValues), function(name) {
-      toVector(model$variableValues[[name]], name)
-    })
-    explicit = sparse_normalize_shocks(do.call(c, pieces))
-  }
-  inferred = if (length(explicit$labels)) {
-    legacy_resolve_model_labels(model$data, explicit$labels, "Shock")$variable_names
+  explicit = .legacy_shock_input(model)
+  explicit_keys = if (length(explicit$labels)) {
+    .closure_coordinates(explicit$labels, .closure_index(model))$label
   } else character()
-  closure = unique(tolower(c(model$closure, inferred)))
+  totals = .shock_totals(explicit_keys, explicit$values)
+  keys = explicit_keys[totals$first]
   declared = as.character(model$data$variables)
   owners = tolower(sub("\\[.*$", "", declared))
-  labels = as.character(unlist(lapply(closure, function(variable) {
-    declared[owners == variable]
-  }), use.names = FALSE))
   if (length(model$.closureSwaps)) {
     labels = declared[owners %in% model$closure]
-    keys = .legacy_label_key(declared)
-    newly_fixed = declared[match(model$.closureSwaps$exo, keys)]
+    newly_fixed = declared[match(model$.closureSwaps$exo, .legacy_label_key(declared))]
     labels = c(labels[!.legacy_label_key(labels) %in% model$.closureSwaps$endo],
                newly_fixed)
+  } else {
+    # Preserve the legacy whole-variable inference path.
+    closure = unique(c(model$closure, sub("\\[.*$", "", keys)))
+    labels = as.character(unlist(lapply(closure, function(variable) {
+      declared[owners == variable]
+    }), use.names = FALSE))
   }
   shocks = setNames(numeric(length(labels)), labels)
-  explicit_keys = .legacy_label_key(explicit$labels)
-  unique_keys = unique(explicit_keys)
-  explicit_values = vapply(unique_keys, function(value) {
-    sum(explicit$values[explicit_keys == value])
-  }, numeric(1))
-  keep = !is.na(explicit_values) & explicit_values != 0
-  positions = match(unique_keys[keep], .legacy_label_key(labels))
+  positions = match(keys, .legacy_label_key(labels))
   if (anyNA(positions)) {
     stop("Resolved shock labels are absent from legacy closure storage",
          call. = FALSE)
   }
-  shocks[positions] = explicit_values[keep]
+  shocks[positions] = totals$values
   shocks
 }
 
@@ -1104,21 +1121,18 @@ sparse_normalize_shocks = function(shocks) {
   if (any(is.infinite(values) | is.nan(values))) {
     stop("Shock values must be finite numbers or NA", call. = FALSE)
   }
+  if (length(labels) != length(values)) {
+    stop("Shock labels and values must have the same length", call. = FALSE)
+  }
   keep = !is.na(values) & values != 0 & !is.na(labels) & nzchar(labels)
   labels = labels[keep]
   values = values[keep]
   if (!length(labels)) {
     return(list(labels = character(), values = numeric()))
   }
-  unique_labels = unique(labels)
-  values = vapply(unique_labels, function(label) {
-    sum(values[labels == label])
-  }, numeric(1))
-  if (any(!is.finite(values))) {
-    stop("Combined shock values must be finite", call. = FALSE)
-  }
-  keep = values != 0
-  list(labels = unique_labels[keep], values = values[keep])
+  totals = .shock_totals(labels, values)
+  labels = labels[totals$first]
+  list(labels = labels, values = setNames(totals$values, labels))
 }
 
 sparse_set_closure_state = function(model, exogenous_variables) {
@@ -1131,7 +1145,7 @@ sparse_set_closure_state = function(model, exogenous_variables) {
     stop("setClosure() accepts whole variable names only. Use swapClosure() for indexed coordinates.",
          call. = FALSE)
   }
-  exogenous_variables = tolower(unique(exogenous_variables[nzchar(exogenous_variables)]))
+  exogenous_variables = unique(tolower(exogenous_variables[nzchar(exogenous_variables)]))
   compiled_variables = model$sparseSpec$variable_names
   if (is.null(compiled_variables)) {
     compiled_variables = names(model$sparseIndex$variable_by_name)
@@ -1275,14 +1289,13 @@ sparse_global_for_ref = function(ref, state, bindings, index) {
         !is.na(value) && value == as.integer(value) &&
         value >= 1L && value <= length(set$values)) {
       positions[[d]] = as.integer(value)
+    } else if (length(ref$positions) && !is.na(ref$positions[[d]])) {
+      ordinal = ref$positions[[d]]
+      positions[[d]] = if (ordinal >= 1L && ordinal <= length(set$values)) {
+        ordinal
+      } else NA_integer_
     } else {
       positions[[d]] = match(as.character(value), set$values)
-      if (is.na(positions[[d]]) && length(ref$positions)) {
-        ordinal = ref$positions[[d]]
-        if (!is.na(ordinal) && ordinal >= 1L && ordinal <= length(set$values)) {
-          positions[[d]] = ordinal
-        }
-      }
     }
     if (is.na(positions[[d]])) {
       stop(sprintf("Cannot resolve index %s of %s",
@@ -1401,7 +1414,7 @@ sparse_resolve_shocks = function(model, state, index) {
     explicit = sparse_shocks_from_variable_values(model, index)
   }
   positions = integer(length(explicit$labels))
-  ordinary = logical(length(explicit$labels))
+  ordinary = exogenous = logical(length(positions))
   for (i in seq_along(explicit$labels)) {
     ref = sparse_parse_label(explicit$labels[[i]], include_positions = TRUE)
     id = index$variable_by_name[[ref$name]]
@@ -1411,21 +1424,19 @@ sparse_resolve_shocks = function(model, state, index) {
     }
     variable = index$variables[[id]]
     positions[[i]] = sparse_global_for_ref(ref, state, list(), index)
-    if (!.closure_is_exogenous(variable, positions[[i]])) {
-      stop(sprintf("Shock variable %s is not in the configured closure",
-                   ref$name), call. = FALSE)
-    }
+    exogenous[[i]] = .closure_is_exogenous(variable, positions[[i]])
     ordinary[[i]] = isTRUE(variable$change)
   }
-  unique_positions = unique(positions)
-  values = vapply(unique_positions, function(position) {
-    sum(explicit$values[positions == position])
-  }, numeric(1))
-  keep = !is.na(values) & values != 0
-  first = match(unique_positions, positions)[keep]
+  totals = .shock_totals(positions, explicit$values)
+  first = totals$first
+  if (any(!exogenous[first])) {
+    invalid = first[!exogenous[first]][1L]
+    stop(sprintf("Shock %s is not in the configured closure",
+                 explicit$labels[invalid]), call. = FALSE)
+  }
   list(
-    positions = as.integer(unique_positions[keep]),
-    values = values[keep],
+    positions = positions[first],
+    values = totals$values,
     labels = explicit$labels[first],
     ordinary = ordinary[first]
   )

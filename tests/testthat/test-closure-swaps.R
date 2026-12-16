@@ -75,3 +75,145 @@ test_that("a reload drops only shocks on retired swapped coordinates", {
     expect_equal(as.numeric(m$solution), c(2, 0, 0))
   }
 })
+
+test_that("a cancelled shock cannot block a later swap or checkpoint", {
+  for (engine in c("sparse", "legacy")) {
+    m = make_three_region_model(engine)
+    m$setShocks(c('tax["south"]' = 3, "TAX[ south ]" = -3,
+                  'tax["north"]' = 4))
+    m$swapClosure("tax[south]", "q[south]")
+    solve_three_region_once(m, engine)
+    expect_equal(unname(m$solution['tax["south"]']), 0)
+    path = withr::local_tempfile()
+    m$saveState(path)
+    expect_identical(readRDS(path)$shocks$labels, 'tax["north"]')
+    n = GEModel$new()
+    n$loadState(path)
+    solve_three_region_once(n, engine)
+    expect_equal(n$solution, m$solution)
+  }
+})
+
+test_that("a checkpoint takes the live shock source before and after solves", {
+  for (engine in c("sparse", "legacy")) {
+    m = make_three_region_model(engine)
+    m$setClosure(c("TAX", "tax"))
+    expect_identical(m$closure, "tax")
+    path = withr::local_tempfile()
+    m$saveState(path)
+    n = GEModel$new()
+    n$loadState(path)
+    expect_length(n$explicitShocks$labels, 0)
+    m$swapClosure("tax[south]", "q[south]")
+    m$saveState(path)
+    n$loadState(path)
+    expect_identical(n$.closureSwaps, m$.closureSwaps)
+    for (value in c(3, 6, 0)) {
+      m$variableValues = list(q = three_region_shock_array(c(0, value, 0)))
+      m$saveState(path)
+      n$loadState(path)
+      solve_three_region_once(n, engine)
+      solve_three_region_once(m, engine)
+      expect_equal(n$solution, m$solution)
+      expect_equal(unname(n$solution['tax["south"]']), value / 1.5)
+    }
+  }
+})
+
+test_that("a bad shock cannot replace a restorable checkpoint", {
+  for (engine in c("sparse", "legacy")) {
+    m = make_three_region_model(engine)
+    m$swapClosure("tax[south]", "q[south]")
+    path = withr::local_tempfile()
+    m$setShocks(c("q[south]" = 3))
+    m$saveState(path)
+    before = readRDS(path)
+    m$setShocks(c("tax[south]" = 3))
+    expect_error(m$saveState(path), "closure")
+    expect_identical(readRDS(path), before)
+    m$setShocks(c("q[south]" = 1e308, 'Q["south"]' = 1e308))
+    expect_error(m$saveState(path), "finite")
+    expect_identical(readRDS(path), before)
+  }
+})
+
+test_that("numeric positions and quoted numeric members differ in both engines", {
+  path = withr::local_tempfile(fileext = ".tab")
+  writeLines(c(
+    'Set region read elements from file hdr header "REG";',
+    "Variable (all,r,region) tax(r);",
+    "Variable (all,r,region) q(r);",
+    "Equation market (all,r,region) q(r) = 2 * tax(r);"
+  ), path)
+  for (engine in c("sparse", "legacy")) {
+    m = GEModel$new()
+    m$loadTablo(path)
+    m$setClosure("tax")
+    m$loadData(list(hdr = list(reg = c("2", "1", "west"))), engine)
+    m$setShocks(c('tax["2"]' = 3))
+    expect_error(m$swapClosure("tax[1]", "q[1]"), "nonzero")
+    m$setShocks(NULL)
+    m$swapClosure(c("tax[1]", "tax[3]"), c("q[1]", "q[3]"))
+    m$setShocks(c("q[1]" = 6, 'tax["1"]' = 4, "q[3]" = 10))
+    solve_three_region_once(m, engine)
+    expect_equal(unname(m$solution[c('tax["2"]', 'q["1"]', 'tax["west"]')]),
+                 c(3, 8, 5))
+  }
+})
+
+test_that("checkpoint validation distinguishes untouched variables from corrupt levels", {
+  path = withr::local_tempfile(fileext = ".tab")
+  state = withr::local_tempfile()
+  writeLines(c(
+    "Variable (change) tax;", "Variable q;", "Variable cost;",
+    "Equation output q = 2 * tax + cost;"
+  ), path)
+  for (engine in c("sparse", "legacy")) {
+    m = GEModel$new()
+    m$loadTablo(path)
+    m$setClosure(c("tax", "cost"))
+    m$loadData(list(), engine)
+    m$swapClosure("tax[]", "q[]")
+    m$setShocks(c("q[]" = 8))
+    solve_three_region_once(m, engine)
+    m$saveState(state)
+    n = GEModel$new()
+    n$loadState(state)
+    expect_identical(n$solution, m$solution)
+    solve_three_region_once(n, engine)
+    expect_equal(unname(n$solution), 4)
+    bad = readRDS(state)
+    bad$levels$cost = TRUE
+    saveRDS(bad, state)
+    expect_error(n$loadState(state), "levels.*cost")
+    expect_identical(n$solution, m$solution)
+  }
+})
+
+test_that("whole-variable checkpoints validate every saved index before restore", {
+  state = withr::local_tempfile()
+  for (engine in c("sparse", "legacy")) {
+    m = make_three_region_model(engine)
+    m$setShocks(c("tax[north]" = 5))
+    m$saveState(state)
+    bad = readRDS(state)
+    names(bad$shocks$values) = bad$shocks$labels = "tax[nowhere]"
+    saveRDS(bad, state)
+    expect_error(m$loadState(state), "shock label is invalid")
+    expect_identical(m$explicitShocks$labels, "tax[north]")
+  }
+})
+
+test_that("legacy checkpoints retain an inferred whole-variable closure", {
+  m = make_three_region_model("legacy")
+  m$setClosure(NULL)
+  m$setShocks(c("tax[north]" = 5))
+  solve_three_region_once(m, "legacy")
+  state = withr::local_tempfile()
+  m$saveState(state)
+  n = GEModel$new()
+  n$loadState(state)
+  expect_length(n$closure, 0)
+  solve_three_region_once(n, "legacy")
+  expect_equal(n$solution, m$solution)
+})
