@@ -625,6 +625,10 @@
     memory_budget = model$memoryBudget,
     diagnostics = model$lastDiagnostics
   )
+  if (length(model$.closureSwaps)) {
+    payload$schema_version = 2L
+    payload$swaps = model$.closureSwaps
+  }
   .validate_logical_state_payload(payload)
   payload
 }
@@ -643,13 +647,26 @@
     "engine", "levels",
     "closure", "shocks", "accepted", "memory_budget", "diagnostics"
   )
+  partial = identical(payload[["schema_version"]], 2L) &&
+    "swaps" %in% names(payload)
+  if (partial) {
+    expected = c(expected, "swaps")
+    swaps = payload[["swaps"]]
+    if (!is.list(swaps) || is.object(swaps) ||
+        !identical(names(swaps), c("endo", "exo")) ||
+        !all(vapply(swaps, function(x) is.character(x) && !is.object(x) &&
+          is.null(attributes(x)) && length(x) > 0L && !anyNA(x), TRUE)) ||
+        length(swaps$endo) != length(swaps$exo)) {
+      .serialization_stop("invalid coordinate closure swaps")
+    }
+  }
   .serialization_validate_names(payload, expected, "top-level")
   if (!is.character(payload$schema) || length(payload$schema) != 1L ||
       !identical(payload$schema, .serialization_schema)) {
     .serialization_stop("schema identifier is unsupported")
   }
   if (!is.integer(payload$schema_version) ||
-      !identical(payload$schema_version, .serialization_schema_version)) {
+      (!partial && !identical(payload$schema_version, .serialization_schema_version))) {
     .serialization_stop("schema version is unsupported")
   }
   lineage = .serialization_validate_package_lineage(payload$package_lineage)
@@ -1006,7 +1023,14 @@
     },
     character(1)
   )
-  if (length(shock_variables) &&
+  if (length(payload$swaps)) {
+    index = .closure_index(restored)
+    coords = .closure_coordinates(payload$shocks$labels, index)
+    if (any(!xor(coords$exogenous, coords$label %in%
+                 c(payload$swaps$endo, payload$swaps$exo)))) {
+      .serialization_stop("shock labels are outside the reconstructed model closure")
+    }
+  } else if (length(shock_variables) &&
       any(!shock_variables %in% payload$closure)) {
     .serialization_stop(
       "shock labels are outside the reconstructed model closure"
@@ -1233,6 +1257,12 @@
     candidate$loadData(
       payload$source$loaded_data, engine = payload$engine
     )
+    if (length(payload$swaps)) {
+      candidate$swapClosure(payload$swaps$endo, payload$swaps$exo)
+      if (!identical(candidate$.closureSwaps, payload$swaps)) {
+        .serialization_stop("noncanonical closure coordinates")
+      }
+    }
     candidate
   }, error = function(error) {
     .serialization_stop(sprintf(

@@ -1058,6 +1058,13 @@ legacy_resolve_shocks = function(model) {
   labels = as.character(unlist(lapply(closure, function(variable) {
     declared[owners == variable]
   }), use.names = FALSE))
+  if (length(model$.closureSwaps)) {
+    labels = declared[owners %in% model$closure]
+    keys = .legacy_label_key(declared)
+    newly_fixed = declared[match(model$.closureSwaps$exo, keys)]
+    labels = c(labels[!.legacy_label_key(labels) %in% model$.closureSwaps$endo],
+               newly_fixed)
+  }
   shocks = setNames(numeric(length(labels)), labels)
   explicit_keys = .legacy_label_key(explicit$labels)
   unique_keys = unique(explicit_keys)
@@ -1115,8 +1122,10 @@ sparse_set_closure_state = function(model, exogenous_variables) {
     exogenous_variables = names(exogenous_variables)
   }
   exogenous_variables = as.character(exogenous_variables)
-  exogenous_variables = sub("\\[.*$", "", exogenous_variables)
-  exogenous_variables = sub("\\(.*$", "", exogenous_variables)
+  if (any(grepl("\\[|\\(", exogenous_variables))) {
+    stop("setClosure() accepts whole variable names only. Use swapClosure() for indexed coordinates.",
+         call. = FALSE)
+  }
   exogenous_variables = tolower(unique(exogenous_variables[nzchar(exogenous_variables)]))
   compiled_variables = model$sparseSpec$variable_names
   if (is.null(compiled_variables)) {
@@ -1141,7 +1150,8 @@ sparse_set_closure_state = function(model, exogenous_variables) {
     )
   }
 
-  retired_variables = setdiff(model$closure, exogenous_variables)
+  retired_variables = setdiff(c(model$closure,
+    sub("\\[.*$", "", model$.closureSwaps$exo)), exogenous_variables)
   explicit = model$explicitShocks
   if (length(retired_variables) && length(explicit$labels)) {
     shock_variables = tolower(sub("\\[.*$", "", trimws(explicit$labels)))
@@ -1151,6 +1161,8 @@ sparse_set_closure_state = function(model, exogenous_variables) {
                                          values = explicit$values[keep]))
     }
   }
+  model$.closureSwaps = list()
+  model$sparseState$.solver_cache = list()
   model$closure = exogenous_variables
   if (has_sparse_index) model$sparseIndex = replacement_index
   invisible(model)
@@ -1357,6 +1369,7 @@ sparse_endogenous_labels = function(index) {
         sparse_variable_label(variable, local, index)
     }
   }
+  if (length(index$swaps)) labels[index$swaps$column] = index$swaps$labels
   labels
 }
 
@@ -1368,11 +1381,15 @@ sparse_shocks_from_variable_values = function(model, index) {
   labels = character()
   values = numeric()
   for (variable in index$variables) {
-    if (!isTRUE(variable$exogenous)) next
+    if (!isTRUE(variable$exogenous) && !length(variable$exceptions)) next
     array = values_list[[variable$name]]
     if (is.null(array)) next
     flat = as.numeric(array)
     positions = which(!is.na(flat) & flat != 0)
+    if (length(variable$exceptions)) {
+      positions = positions[.closure_is_exogenous(variable,
+        variable$global_start + positions - 1L)]
+    }
     if (!length(positions)) next
     labels = c(labels, vapply(positions, function(local) {
       sparse_variable_label(variable, local, index)
@@ -1397,11 +1414,11 @@ sparse_resolve_shocks = function(model, state, index) {
            call. = FALSE)
     }
     variable = index$variables[[id]]
-    if (!isTRUE(variable$exogenous)) {
+    positions[[i]] = sparse_global_for_ref(ref, state, list(), index)
+    if (!.closure_is_exogenous(variable, positions[[i]])) {
       stop(sprintf("Shock variable %s is not in the configured closure",
                    ref$name), call. = FALSE)
     }
-    positions[[i]] = sparse_global_for_ref(ref, state, list(), index)
     ordinary[[i]] = isTRUE(variable$change)
   }
   unique_positions = unique(positions)
@@ -1542,14 +1559,14 @@ sparse_emit_system_scalar = function(state, index, shocks) {
               )
               variable_id = index$variable_by_name[[term$ref$name]]
               variable = index$variables[[variable_id]]
-              if (isTRUE(variable$exogenous)) {
+              column = if (length(variable$exceptions)) {
+                .closure_columns(variable, ref_position)
+              } else variable$endo_start + (ref_position - variable$global_start)
+              if (is.na(column)) {
                 rhs[[row]] <<- rhs[[row]] -
                   value * sparse_shock_lookup(shock_map, ref_position)
               } else {
-                append_term(
-                  row, variable$endo_start +
-                    ref_position - variable$global_start, value
-                )
+                append_term(row, column, value)
               }
             }
           )
@@ -1804,7 +1821,7 @@ sparse_eval_expr_vectorized = function(expr, state, bindings, index, n = NULL) {
       stride = stride * dims[[d]]
     }
     value = as.numeric(data)[linear]
-    return(sparse_implicit_exogenous_zero(value, ref$name, index))
+    return(sparse_implicit_exogenous_zero(value, ref$name, index, linear))
   }
   if (op == "(" && length(expr) >= 2L) {
     return(sparse_eval_expr_vectorized(
@@ -2099,7 +2116,13 @@ sparse_emit_system_vectorized = function(state, index, shocks) {
         ), call. = FALSE)
       }
       variable = index$variables[[index$variable_by_name[[term$ref$name]]]]
-      if (isTRUE(variable$exogenous)) {
+      if (length(variable$exceptions)) {
+        columns = .closure_columns(variable, ref_position)
+        free = guard_ok & !is.na(columns)
+        append_term(rows[free], columns[free], value[free])
+        guard_ok = guard_ok & is.na(columns)
+      }
+      if (isTRUE(variable$exogenous) || length(variable$exceptions)) {
         hit = match(ref_position, shock_positions, nomatch = 0L)
         active = guard_ok & !is.na(hit) & hit > 0L
         if (any(active)) {
@@ -2612,6 +2635,15 @@ sparse_apply_solution = function(state, index, solution) {
       data[[variable$name]] = array
     }
   }
+  if (length(index$swaps)) {
+    for (variable in index$variables) {
+      if (!length(variable$exceptions)) next
+      local = variable$exceptions - variable$global_start + 1L
+      data[[variable$name]][local] = if (variable$exogenous) {
+        solution[variable$replacement]
+      } else 0
+    }
+  }
   if (is.environment(state)) state$data = data
   invisible(NULL)
 }
@@ -2648,11 +2680,12 @@ sparse_apply_shocks = function(state, index, shocks) {
 sparse_clear_omitted_shocks = function(state, index, shocks) {
   data = sparse_state_data(state)
   for (variable in index$variables) {
-    if (!isTRUE(variable$exogenous)) next
+    if (!isTRUE(variable$exogenous) && !length(variable$exceptions)) next
     values = data[[variable$name]]
     previous = which(values != 0)
     positions = variable$global_start + previous - 1L
-    omitted = previous[!positions %in% shocks$positions]
+    omitted = previous[.closure_is_exogenous(variable, positions) &
+                       !positions %in% shocks$positions]
     if (length(omitted)) {
       values[omitted] = 0
       data[[variable$name]] = values
@@ -2858,6 +2891,7 @@ sparse_change_mask = function(index) {
     if (isTRUE(variable$exogenous) || !isTRUE(variable$change)) next
     mask[seq.int(variable$endo_start, length.out = variable$n)] = TRUE
   }
+  if (length(index$swaps)) mask[index$swaps$column] = index$swaps$change
   mask
 }
 
@@ -3585,7 +3619,7 @@ sparse_solve_one_step = function(state, model, index, shocks, backend,
     .check_tablo_assertions(model$sparseSpec$assertions, state, index,
                             phase = "initial")
   }
-  index = sparse_rebuild_columns(index, closure)
+  index = sparse_rebuild_columns(index, closure, model$.closureSwaps)
   index = sparse_select_simulation_index(
     index, model$sparseSpec, state, postsim = postsim
   )

@@ -205,6 +205,7 @@ GEModel = setRefClass(
     memoryBudget = 'numeric',
     lastDiagnostics = 'list',
     compactOutput = 'list',
+    .closureSwaps = 'list',
     .postsimRecord = 'list'
   ),
   methods = list(
@@ -310,6 +311,7 @@ GEModel = setRefClass(
       basicChangeVariables <<- prepared$basic_change_variables
       variables <<- prepared$variables
       tabloStatements <<- prepared$statements
+      .closureSwaps <<- list()
       sparseSpec <<- prepared$sparse_spec
       sourceData <<- prepared$source_data
       data <<- list()
@@ -422,6 +424,7 @@ GEModel = setRefClass(
         )
       })
 
+      .closureSwaps <<- list()
       data <<- prepared$data
       variableValues <<- prepared$variable_values
       changeVariables <<- prepared$change_variables
@@ -459,6 +462,9 @@ GEModel = setRefClass(
       .postsimRecord <<- list()
       lastDiagnostics <<- list()
     },
+    swapClosure = function(makeEndogenous, makeExogenous) {
+      .closure_swap(.self, makeEndogenous, makeExogenous)
+    },
     setClosure = function(exogenous_variables) {
       sparse_set_closure_state(.self, exogenous_variables)
       solution <<- numeric()
@@ -495,7 +501,7 @@ GEModel = setRefClass(
                           loaded_engine = loadedEngine)
           )
         }
-        idx = sparse_rebuild_columns(sparseIndex, closure)
+        idx = sparse_rebuild_columns(sparseIndex, closure, .closureSwaps)
         idx = sparse_select_simulation_index(
           idx, sparseSpec, sparseState, postsim = postsim
         )
