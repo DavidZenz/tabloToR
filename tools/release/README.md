@@ -225,8 +225,11 @@ Keep decisions in a separate working copy. Review the following files together.
   confirmation. Unknown origins and incomplete terms block validation.
 - `FILE-CHANGES.csv` compares raw runtime file hashes against the Git tree
   at the review base. `OUTSIDE-SYMBOLS.csv` lists changed lines outside
-  indexed definitions with their prior or current coordinates. Check the
-  full diff even when the symbol queue is empty.
+  indexed definitions with their prior or current coordinates. The generator
+  requests a zero-context Myers text diff with the indent heuristic and no
+  inter-hunk context. It rejects binary inputs and missing or inconsistent
+  hunks for changed nonempty files. Check the full diff even when the symbol
+  queue is empty.
 - `TRANSITION.csv` includes removed keys and metadata-only revisions.
   `HISTORY-APPEND.csv` is a pending worksheet in the history schema.
   `LOCATIONS.csv` maps unchanged entries to current lines.

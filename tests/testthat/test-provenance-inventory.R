@@ -727,6 +727,46 @@ test_that("a field-only edit gets an independent file decision", {
   expect_identical(delta$files$decision, "pending")
   expect_identical(delta$outside$line, c(2L, 2L))
   expect_identical(delta$outside$side, c("prior", "current"))
+
+  # Both fields and comments must stay visible with nondefault Git settings.
+  writeLines(c("# header", readLines(path), "# footer"), path)
+  git = tool$proposalGit
+  git("add", "R")
+  after = tool$provenance_collect_sources(".", include_git = FALSE)
+  manifest$sha256 = tool$phase02_original_sha256_file(path)
+  expected = tool$proposalFileChanges(base, manifest, after)
+  expect_identical(expected$outside$line, c(2L, 1L, 3L, 5L))
+  expect_identical(expected$files$outside_lines, 4L)
+  for (setting in c("core.bigFileThreshold=1", "diff.interHunkContext=10",
+                    "diff.algorithm=histogram", "diff.algorithm=patience",
+                    "diff.indentHeuristic=false")) {
+    tool$proposalGit = function(...) git("-c", setting, ...)
+    expect_identical(tool$proposalFileChanges(base, manifest, after), expected,
+                     info = setting)
+  }
+  tool$proposalGit = git
+  writeBin(as.raw(c(65L, 0L, 66L)), path)
+  manifest$sha256 = tool$phase02_original_sha256_file(path)
+  expect_error(tool$proposalFileChanges(base, manifest, after), "Binary source")
+})
+
+test_that("file review rejects missing, malformed and contextual diff hunks", {
+  script = provenance_repository_path("tools/release/propose-provenance.R")
+  testthat::skip_if_not(file.exists(script), "Private development workflow")
+  tool = new.env(parent = globalenv())
+  sys.source(script, envir = tool)
+  parse = function(patch, ...) tool$proposalDiffLines(patch, "R/example.R", ...)
+  for (bad in list(character(), "Binary files differ", "@@ broken",
+                   c("@@ -1 +1 @@", "-old"),
+                   c("@@ -1,2 +1,2 @@", "-old", "+new", " context"))) {
+    expect_error(parse(bad), "zero-context text diff for R/example.R")
+  }
+  expect_identical(parse(character(), emptyFile = TRUE),
+                   list(prior = integer(), current = integer()))
+  expect_identical(parse(c("@@ -0,0 +1 @@", "+new", "\\ No newline at end of file")),
+                   list(prior = integer(), current = 1L))
+  expect_identical(parse(c("@@ -1,2 +0,0 @@", "-one", "-two")),
+                   list(prior = 1:2, current = integer()))
 })
 
 test_that("installed native mirror keys use the current package identity", {

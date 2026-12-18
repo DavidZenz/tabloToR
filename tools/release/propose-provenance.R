@@ -92,6 +92,38 @@ proposalChanges = function(prior, ledger, inventory) {
   rows
 }
 
+# Only zero-context patches identify changed lines by their hunk ranges.
+# Confirm the body counts before expanding ranges, even for generated files.
+proposalDiffLines = function(patch, path, emptyFile = FALSE) {
+  invalid = function() stop("Expected a zero-context text diff for ", path, call. = FALSE)
+  result = list(prior = integer(), current = integer())
+  headers = grep("^@@", patch)
+  if (!length(headers)) {
+    if (emptyFile) return(result)
+    invalid()
+  }
+  pattern = "^@@ -([0-9]+)(,[0-9]+)? [+]([0-9]+)(,[0-9]+)? @@( |$)"
+  groups = regmatches(patch[headers], regexec(pattern, patch[headers]))
+  ends = c(headers[-1L], length(patch) + 1L)
+  for (i in seq_along(headers)) {
+    h = groups[[i]]
+    if (!length(h)) invalid()
+    start = as.integer(h[c(2L, 4L)])
+    counts = sub("^,", "", h[c(3L, 5L)])
+    counts = as.integer(ifelse(nzchar(counts), counts, "1"))
+    body = patch[headers[i] + seq_len(ends[i] - headers[i] - 1L)]
+    # Git marks a missing final newline with a separate backslash line.
+    body = body[!startsWith(body, "\\ ")]
+    if (anyNA(c(start, counts)) || !length(body) || any(start == 0L & counts > 0L) ||
+        sum(counts) != length(body) || sum(startsWith(body, "-")) != counts[1L] ||
+        sum(startsWith(body, "+")) != counts[2L]) invalid()
+    for (side in 1:2) {
+      result[[side]] = c(result[[side]], seq.int(start[side], length.out = counts[side]))
+    }
+  }
+  result
+}
+
 # Compare raw runtime files even where the extractor finds no changed symbol.
 # The historical bytes are reconstructed from Git, not called an approved
 # manifest. Keep old and new line numbers in their respective coordinates.
@@ -114,20 +146,23 @@ proposalFileChanges = function(base, manifest, inventory) {
     if (path %in% paths) current = manifest$sha256[match(path, manifest$path)]
     if (old == current) next
     state = if (!nzchar(old)) "added" else if (!nzchar(current)) "removed" else "changed"
+    inputs = c(if (nzchar(old)) snapshot, if (nzchar(current)) path)
+    sizes = file.size(inputs)
+    for (file in inputs) {
+      if (any(readBin(file, "raw", file.size(file)) == as.raw(0L))) {
+        stop("Binary source requires separate review: ", path, call. = FALSE)
+      }
+    }
     patch = proposalGit("diff", "--no-ext-diff", "--no-textconv", "--no-color",
-                        "--no-renames", "-U0", base, "--", path)
-    headers = grep("^@@ ", patch, value = TRUE)
-    groups = regmatches(headers, regexec("^@@ -([0-9]+)(,[0-9]+)? [+]([0-9]+)(,[0-9]+)? @@", headers))
+                        "--no-renames", "--text", "--inter-hunk-context=0",
+                        "--diff-algorithm=myers", "--indent-heuristic",
+                        "-U0", base, "--", path)
+    changed = proposalDiffLines(patch, path, emptyFile = all(sizes == 0))
     start = nrow(outside)
     if (!path %in% c("R/RcppExports.R", "src/RcppExports.cpp")) {
       for (side in c("prior", "current")) {
         before = side == "prior"
-        column = if (before) 2L else 4L
-        lines = unlist(lapply(groups, function(h) {
-          count = h[column + 1L]
-          seq.int(from = as.integer(h[column]),
-                  length.out = if (nzchar(count)) as.integer(sub(",", "", count)) else 1L)
-        }))
+        lines = changed[[side]]
         if (!length(lines)) next
         file = if (before) snapshot else path
         spans = if (!grepl("[.](r|c|cc|cpp|cxx|h|hpp)$", path, ignore.case = TRUE)) {
