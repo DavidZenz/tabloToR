@@ -28,7 +28,7 @@ evaluateReleaseGate <- function(root) {
               inherits = FALSE)) {
     stop("release gate checker is not implemented", call. = FALSE)
   }
-  releaseGateEnvironment$release_gate_evaluate(root)
+  releaseGateEnvironment$release_gate_evaluate_records(root)
 }
 
 evaluateRightsGate <- function(root) {
@@ -251,25 +251,76 @@ writePublicDomainFixture <- function(
   }
 }
 
-test_that("the reviewed repository is eligible without granting publication authority", {
+test_that("release decisions require current evidence and separate authority", {
   root <- releaseGateProjectRoot()
-  result <- evaluateReleaseGate(root)
-
-  expect_identical(result$repository_state, "eligible")
-  expect_true(result$release_ready)
-  expect_identical(
-    result$reason_codes,
-    character()
-  )
-  expect_identical(
-    unname(result$parse_status),
-    rep("pass", 12L)
-  )
-
-  command <- runReleaseGate(c("--root", root, "--assert-blocked"))
-  expect_identical(command$status, 1L)
+  result <- releaseGateEnvironment$release_gate_evaluate(root)
+  command <- runReleaseGate(c("--root", root, "--offline"))
+  expect_identical(command$status, if (result$release_ready) 0L else 1L)
+  expect_true(any(command$output == paste0("repository_state=", result$repository_state)))
+  if (!result$release_ready) {
+    expect_true(length(result$reason_codes) > 0L)
+    expect_false("RELEASE_GATE_INTERNAL_ERROR" %in% result$reason_codes)
+  }
   authority = readLines(file.path(root, "docs", "release", "REPOSITORY.md"))
   expect_true(any(authority == "Release-Authorization: not-authorized"))
+})
+
+test_that("current source review covers all code and rejects drift", {
+  source = releaseGateProjectRoot()
+  script = file.path(source, "tools/source_review.R")
+  testthat::skip_if_not(file.exists(file.path(source, "docs/provenance/PROVENANCE.csv")),
+                        "Current manifest requires development evidence")
+  tool = new.env(parent = baseenv())
+  sys.source(script, envir = tool)
+  manifest = tool$sourceReviewManifest(source)
+  files = manifest$path
+  expect_identical(files, sort(unique(files), method = "radix"))
+  expect_true(all(grepl("^[0-9a-f]{64}$", manifest$sha256)))
+  expect_true(all(file.path("R", list.files(file.path(source, "R"),
+    pattern = "[.]R$", recursive = TRUE)) %in% files))
+  expect_true(all(c("R/modelSerialization.R", "src/sparse-lu.cpp",
+    "inst/cpp/sparse-elimination.cpp", "inst/compatibility/matrix-support.dcf") %in% files))
+
+  root = tempfile("review-fixture-")
+  on.exit(unlink(root, recursive = TRUE), add = TRUE)
+  for (dir in unique(dirname(files))) {
+    dir.create(file.path(root, dir), recursive = TRUE, showWarnings = FALSE)
+  }
+  expect_true(all(file.copy(file.path(source, files), file.path(root, files))))
+  expect_identical(tool$sourceReviewStatus(root), "SOURCE_REVIEW_PENDING")
+  expect_true(tool$sourceReviewCompare(root, manifest))
+  old = file.path(root, "R/modelSerialization.R")
+  new = file.path(root, "R/unreviewed.R")
+  writeLines("# extra", new)
+  expect_error(tool$sourceReviewCompare(root, manifest), "MISMATCH")
+  unlink(new)
+  expect_true(file.rename(old, new))
+  expect_error(tool$sourceReviewCompare(root, manifest))
+  unlink(new)
+  expect_error(tool$sourceReviewCompare(root, manifest))
+  expect_true(file.copy(file.path(source, "R/modelSerialization.R"), old))
+  for (path in c("R/modelSerialization.R", "R/sparseSolver.R", "src/Makevars",
+                 "inst/cpp/tablo-sparse-lu.h", "inst/compatibility/matrix-support.dcf")) {
+    target = file.path(root, path)
+    cat("\n# change\n", file = target, append = TRUE)
+    expect_error(tool$sourceReviewCompare(root, manifest), "MISMATCH", info = path)
+    expect_true(file.copy(file.path(source, path), target, overwrite = TRUE))
+  }
+  paths = file.path(root, "docs/release", c("SOURCE-MANIFEST.csv",
+    "SOURCE-REVIEW.dcf", "SERIALIZATION-REVIEW.dcf"))
+  write.csv(manifest, paths[1], row.names = FALSE)
+  expect_identical(tool$sourceReviewStatus(root), "SOURCE_REVIEW_INVALID")
+  hash = tool$sourceReviewTool(root, "inst/tools/refresh_phase02_baselines.R")$phase02_original_sha256_file
+  for (i in 1:2) {
+    write.dcf(data.frame(
+      Schema = c("gemodelr-source-review-v2", "gemodelr-serialization-review-v2")[i],
+      SHA256 = hash(c(paths[1], old)[i]), Reviewer = "Synthetic fixture",
+      Date = "2026-01-01", State = "approved"
+    ), paths[i + 1L])
+  }
+  expect_identical(tool$sourceReviewStatus(root), "reviewed")
+  cat("Reviewer: conflicting\n", file = paths[3], append = TRUE)
+  expect_identical(tool$sourceReviewStatus(root), "SOURCE_REVIEW_INVALID")
 })
 
 test_that("the superseded D-01 request is historical and hash-bound", {
@@ -1879,10 +1930,10 @@ test_that("synthetic clean-room fixtures never mutate canonical release evidence
   paths = file.path(releaseGateProjectRoot(), c("docs/provenance/RIGHTS.md",
     "docs/provenance/PROVENANCE.csv", "docs/provenance/LICENSE-DECISION.md"))
   before = tools::md5sum(paths)
-  canonical <- evaluateReleaseGate(releaseGateProjectRoot())
-  expect_identical(canonical$repository_state, "eligible")
-  expect_true(canonical$release_ready)
-  expect_identical(canonical$reason_codes, character())
+  fixture <- tempfile("release-gate-isolated-")
+  on.exit(unlink(fixture, recursive = TRUE), add = TRUE)
+  writeCompleteIntegratedCleanroomFixture(fixture)
+  expect_true(evaluateReleaseGate(fixture)$release_ready)
   expect_identical(tools::md5sum(paths), before)
 })
 

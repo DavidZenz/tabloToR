@@ -546,7 +546,7 @@ test_that("installed native mirror keys use the current package identity", {
 
 test_that("accepted native hash review remains historical evidence", {
   tool <- provenance_load_tool()
-  root <- dirname(dirname(provenance_script_path()))
+  root <- reviewedSource("native")
   expected <- tool$provenance_read_csv(
     file.path(root, "docs", "provenance", "EXPECTED-KEYS.csv"),
     c("path", "symbol")
@@ -555,7 +555,8 @@ test_that("accepted native hash review remains historical evidence", {
     file.path(root, "docs", "provenance", "PROVENANCE.csv"),
     tool$provenance_columns
   )
-  fresh <- tool$provenance_collect_sources(root, include_git = TRUE)
+  fresh <- tool$provenance_collect_sources(root, include_git = FALSE)
+  expect_identical(ledger$expression_hash, fresh$expression_hash)
   proposal <- provenance_parse_hash_review(file.path(
     root, "docs", "provenance", "HASH-REVIEW.md"
   ))
@@ -597,12 +598,13 @@ test_that("accepted native hash review remains historical evidence", {
 
 test_that("accepted Phase 02 inventory review remains historical evidence", {
   tool <- provenance_load_tool()
-  root <- dirname(dirname(provenance_script_path()))
+  root <- reviewedSource("native")
   ledger <- tool$provenance_read_csv(
     file.path(root, "docs", "provenance", "PROVENANCE.csv"),
     tool$provenance_columns
   )
-  fresh <- tool$provenance_collect_sources(root, include_git = TRUE)
+  fresh <- tool$provenance_collect_sources(root, include_git = FALSE)
+  expect_identical(ledger$expression_hash, fresh$expression_hash)
   columns <- c(
     "previous_key_count", "current_key_count", "key", "change",
     "old_hash", "accepted_hash", "source_lines", "first_local_commit",
@@ -642,7 +644,7 @@ test_that("accepted Phase 02 inventory review remains historical evidence", {
 
 test_that("checked-in provenance keys use the current GEModelR identity", {
   tool <- provenance_load_tool()
-  root <- dirname(dirname(provenance_script_path()))
+  root <- reviewedSource("ledger")
   expected <- tool$provenance_read_csv(
     file.path(root, "docs", "provenance", "EXPECTED-KEYS.csv"),
     c("path", "symbol")
@@ -651,7 +653,8 @@ test_that("checked-in provenance keys use the current GEModelR identity", {
     file.path(root, "docs", "provenance", "PROVENANCE.csv"),
     tool$provenance_columns
   )
-  fresh <- tool$provenance_collect_sources(root, include_git = TRUE)
+  fresh <- tool$provenance_collect_sources(root, include_git = FALSE)
+  expect_identical(ledger$expression_hash, fresh$expression_hash)
 
   expect_identical(provenance_keys(expected), provenance_keys(fresh))
   expect_identical(provenance_keys(ledger), provenance_keys(fresh))

@@ -192,3 +192,42 @@ approval of any particular source snapshot, archive, tag, or hosted deployment.
 The local qualification runner permits thirty minutes for the complete archive
 check and five minutes for each other command. A timeout remains a real command
 failure with its raw evidence retained.
+
+## Review changed source privately
+
+Use a clean development checkout with full history. The tests replay the
+native, ledger, serializer and migration claims on the specific commits
+listed in `tests/testthat/helper-baseline-artifacts.R`. Missing development
+history prevents that replay. The original fingerprints, fixture checks
+and approval of the original serializer remain specific to those bytes.
+
+```sh
+rtk Rscript --vanilla tools/source_review.R --propose /tmp/private-review/SOURCE-MANIFEST.csv
+rtk Rscript --vanilla tools/source_review.R --verify
+rtk Rscript --vanilla tools/check_release_gates.R --offline
+```
+
+Choose a new file in an existing private directory outside the checkout.
+The proposal lists paths and SHA-256 hashes of the current code, native
+sources, compatibility fixtures, selected checks and provenance records.
+It leaves the historical normalization and hashes intact. Recreate it after
+any change to those inputs, including a reviewed ledger update.
+
+Review the provenance keys and expressions, identity occurrences, serializer
+delta and predecessor behavior before recording a decision. The verifier
+expects the reviewed CSV under `docs/release/` and two independent single-row
+DCF records in that directory. Use the fields `Schema`, `SHA256`, `Reviewer`,
+`Date` (YYYY-MM-DD) and `State` (pending or approved) in that order.
+
+| Private record | Schema | SHA-256 of |
+| --- | --- | --- |
+| SOURCE-REVIEW.dcf | gemodelr-source-review-v2 | SOURCE-MANIFEST.csv |
+| SERIALIZATION-REVIEW.dcf | gemodelr-serialization-review-v2 | R/modelSerialization.R |
+
+Keep review evidence private. Classify these files as excluded in the
+public-source policy before recording a final manifest. The verifier
+checks the records and runs identity, serializer and original-artifact
+checks. A reviewer must independently attest to the decision. Missing
+records leave verification pending. The offline gate checks provenance,
+rights and name evidence first, so an earlier failure can mask pending
+source review. Publication always requires separate authorization.

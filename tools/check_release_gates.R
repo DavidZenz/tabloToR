@@ -1631,7 +1631,7 @@ release_gate_release_check_fresh = function(nameEvidence) {
 }
 
 
-release_gate_evaluate = function(root = ".") {
+release_gate_evaluate_records = function(root = ".") {
   root = normalizePath(root, mustWork = TRUE)
   rightsPath = release_gate_resolve_evidence_path(
     root, file.path("docs", "provenance", "RIGHTS.md")
@@ -1754,6 +1754,26 @@ release_gate_evaluate = function(root = ".") {
   )
 }
 
+
+# Evaluate the ordinary evidence first so a malformed inventory cannot
+# masquerade as an outstanding source review.
+release_gate_evaluate = function(root = ".") {
+  result = release_gate_evaluate_records(root)
+  if (!isTRUE(result$release_ready)) return(result)
+  path = release_gate_resolve_evidence_path(root, "tools/source_review.R")
+  status = tryCatch({
+    if (is.null(path)) stop("Missing source review verifier")
+    tool = release_gate_load_tool(path, "sourceReviewVerify")
+    tool$sourceReviewVerify(normalizePath(root, mustWork = TRUE))
+  }, error = function(e) "SOURCE_REVIEW_INVALID")
+  if (identical(status, "reviewed")) return(result)
+  pending = identical(status, "SOURCE_REVIEW_PENDING")
+  release_gate_result(
+    repository_state = if (pending) "blocked" else "invalid",
+    reason_codes = if (pending) status else "SOURCE_REVIEW_INVALID",
+    parse_status = c(result$parse_status, source = if (pending) "pending" else "fail")
+  )
+}
 
 release_gate_pkgdown_url = function(root) {
   candidate = file.path(root, "_pkgdown.yml")

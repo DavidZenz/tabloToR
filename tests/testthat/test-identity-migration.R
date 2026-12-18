@@ -13,6 +13,7 @@ identity_migration_tool_path = function() {
 load_identity_migration_tool = function() {
   environment = new.env(parent = globalenv())
   sys.source(identity_migration_tool_path(), envir = environment)
+  environment$identity_script_path = file.path(reviewedSource(), "tools", "check_identity_migration.R")
   environment
 }
 

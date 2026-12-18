@@ -191,6 +191,7 @@ test_that("migration source gate narrows only reviewed serialization source", {
   testthat::skip_if_not(file.exists(tool_path), "source-tree gate unavailable")
   tool = new.env(parent = globalenv())
   sys.source(tool_path, envir = tool)
+  root = reviewedSource()
   map = tool$phase02_load_identity_map(root = root)
   protected = tool$phase02_protected_numerical_source_files()
   expect_identical(
