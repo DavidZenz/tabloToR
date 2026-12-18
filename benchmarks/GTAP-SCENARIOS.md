@@ -33,13 +33,18 @@ for mode in lu1-swap structured-swap
 do
   Rscript --vanilla benchmarks/benchmark_gtap_operations.R 23 4 "$mode" "$results"
 done
-Rscript --vanilla benchmarks/check_gtap_operations.R "$results"
+Rscript --vanilla benchmarks/check_gtap_operations.R "$results" lu2
 ```
 
 The current gate adds a 19 × 5 holdout to the two original sizes and
 rejects incomplete or mislabeled runs. It compares emitted systems,
 column order, input and implementation
-fingerprints, versions and thread settings. Each measurement uses a fresh
+fingerprints, versions and thread settings. The final argument selects the performance gate.
+Choose `lu2` (default), `cached`, `structured-swap` or `all`. All seven
+comparisons must be present. Every run checks correctness across all
+candidates. Each selected comparison must also reduce median time by at
+least 20% without increasing peak RSS by more than 10%. Test each TABLO
+edition in a separate directory. Each measurement uses a fresh
 process per configuration, one warm-up and three timed calls. Times exclude
 parsing, model loading and updates. LU and structured times include linear
 reduction, solve and reconstruction. Assembly times include matrix and

@@ -1,6 +1,8 @@
 # Compare like-for-like runs from benchmark_gtap_operations.R.
 args = commandArgs(TRUE)
-stopifnot(length(args) == 1L)
+stopifnot(length(args) %in% 1:2)
+gate = if (length(args) == 2L) args[2] else "lu2"
+stopifnot(gate %in% c("all", "lu2", "cached", "structured-swap"))
 compare = function(n, g, baseline, candidate) {
   read = function(mode) {
     path = file.path(args[1], paste(n, g, mode, "rds", sep = "."))
@@ -48,5 +50,10 @@ checks = do.call(rbind, lapply(list(c(16, 6), c(19, 5), c(23, 4)), function(shap
 print(checks)
 swap = compare(23, 4, "lu1-swap", "structured-swap")
 print(swap)
-stopifnot(swap$difference <= 1e-6, swap$residual <= 2e-7)
-if (!all(checks$passed[checks$candidate == "lu2"])) quit(status = 1L)
+checks = rbind(checks, swap)
+# A correctness failure in any operation invalidates the run.
+stopifnot(all(is.finite(checks$difference)), all(checks$difference <= 1e-6),
+          all(checks$residual <= 2e-7))
+selected = gate == "all" | checks$candidate == gate
+cat("Performance gate", gate, "covers", sum(selected), "comparisons\n")
+if (!any(selected) || !all(checks$passed[selected])) quit(status = 1L)
