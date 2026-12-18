@@ -130,7 +130,8 @@ test_that("serial and parallel Schur tiles match the independent operator", {
       expect_equal(parallel$regional, serial$regional, tolerance = 1e-10)
       expect_equal(parallel$global_region, serial$global_region, tolerance = 1e-10)
       expect_equal(parallel$diagnostics$peak_panel_buffer_bytes,
-                   2 * serial$diagnostics$peak_panel_buffer_bytes)
+                   min(2L, .GEModelR_schur_cpp_capabilities()$max_threads) *
+                     serial$diagnostics$peak_panel_buffer_bytes)
     }
   }
 })
