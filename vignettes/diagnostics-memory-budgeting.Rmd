@@ -12,6 +12,17 @@ vignette: >
 
 The sparse engine can estimate its memory needs before a solve, enforce a
 per-model memory budget, and retain additional solve diagnostics when asked.
+With `diagnostics = TRUE`, `model$lastDiagnostics$balancing` describes the
+last linear system solved by the Matrix or legacy engine. `attempted` and
+`passes` show whether a small relative pivot triggered rescaling.
+`change` is the maximum change in the base-two logarithms of the row and
+column scales. `initial_pivot` and `balanced_pivot` report relative pivots
+when available. Balancing stops after 12 to 48 passes. `limit_reached`
+records the cap, while `accepted` and `reason` describe acceptance of
+that linear system. The model still checks the original equations.
+For a rejected solve, check for dependent constraints and incompatible
+units before changing the closure.
+
 The examples below use the small generated fixture shared with the other
 vignettes.
 

@@ -94,11 +94,11 @@
   solve = function(coefficient_matrix, rhs, reduction,
                    requested_backend = "Matrix",
                    implementation = "solve_sparse_system(Matrix)",
-                   capability_evidence, ...) {
+                   capability_evidence, balancing = NULL, ...) {
     started = proc.time()[[3L]]
     solution = solve_sparse_system(
       coefficient_matrix, rhs, backend = "Matrix", reduction = reduction,
-      matrix_order = capability_evidence$lu_order
+      matrix_order = capability_evidence$lu_order, balancing = balancing
     )
     elapsed_seconds = proc.time()[[3L]] - started
     .sparse_backend_candidate_record(
@@ -2464,7 +2464,7 @@ sparse_as_sparsem_csr = function(A) {
 
 solve_sparse_system = function(A, rhs, backend = "Matrix",
                                reduction = c("auto", "off", "on"),
-                               matrix_order = NULL) {
+                               matrix_order = NULL, balancing = NULL) {
   backend = match.arg(backend, c("Matrix", "SuiteSparse", "SparseM"))
   if (backend == "SuiteSparse") sparse_suite_sparse_unavailable()
   reduction = match.arg(reduction)
@@ -2514,7 +2514,7 @@ solve_sparse_system = function(A, rhs, backend = "Matrix",
         ), call. = FALSE)
       }
     )
-    reduced_solution = .pivot_checked_solution(reduced$A, reduced$rhs, factor, lu_order)
+    reduced_solution = .pivot_checked_solution(reduced$A, reduced$rhs, factor, lu_order, balancing)
   } else if (backend == "SuiteSparse") {
     reduced_solution = sparse_suite_sparse_solver(
       reduced$A, reduced$rhs
@@ -3485,7 +3485,7 @@ sparse_estimate_memory = function(model, index, engine = "sparse",
   # A suspect LU may keep the first factor live while constructing the
   # balanced matrix, log pattern, scaling vectors and replacement factor.
   retry = if (backend == "Matrix") {
-    factor_bytes + 3 * matrix_bytes + 12 * rhs_bytes
+    factor_bytes + 3 * matrix_bytes + 16 * rhs_bytes
   } else 0
   sparse_copies = if (structured) 3 * matrix_bytes else matrix_bytes
   peak = input_bytes + variable_bytes + triplet_bytes + sparse_copies +
@@ -3576,6 +3576,15 @@ sparse_check_budget = function(estimate, budget) {
   }
   .transaction_fault("factorization")
   solver_diagnostics = NULL
+  balancing = NULL
+  accepted_linear = FALSE
+  if (isTRUE(measure) && identical(backend, "Matrix")) {
+    balancing = .balancing_record()
+    balancing$reason = "candidate rejected"
+    on.exit({
+      model$lastDiagnostics$balancing = .balancing_result(balancing, accepted_linear)
+    }, add = TRUE)
+  }
   candidate = NULL
   if (!is.null(backend_preflight$adapter)) {
     candidate = .sparse_backend_solve(
@@ -3583,6 +3592,7 @@ sparse_check_budget = function(estimate, budget) {
       coefficient_matrix = coefficient_matrix,
       rhs = emitted$rhs,
       reduction = reduction,
+      balancing = balancing,
       model = model,
       structured_partition = structured_partition
     )
@@ -3591,7 +3601,7 @@ sparse_check_budget = function(estimate, budget) {
   } else {
     solution = solve_sparse_system(
       coefficient_matrix, emitted$rhs, backend = backend,
-      reduction = reduction
+      reduction = reduction, balancing = balancing
     )
   }
   .transaction_fault("convergence")
@@ -3650,6 +3660,7 @@ sparse_check_budget = function(estimate, budget) {
       stop(error)
     }
   )
+  accepted_linear = TRUE
   solution = accepted$solution
   true_residual = accepted$true_residual
   acceptance_diagnostics = accepted$retained_diagnostics
@@ -4002,6 +4013,7 @@ sparse_solve_one_step = function(state, model, index, shocks, backend,
             } else list(),
             capability_history = capability_history,
             cleanup_history = cleanup_history,
+            balancing = model$lastDiagnostics$balancing,
             solver_diagnostics = last_solver_diagnostics,
             emission_cache = state$.emission_stats,
             phase_allocations = phase_metrics,
@@ -4092,6 +4104,7 @@ sparse_solve_one_step = function(state, model, index, shocks, backend,
       status = "complete", scope = "solve", resources = "none retained"
     ),
     cleanup_history = cleanup_history,
+    balancing = model$lastDiagnostics$balancing,
     solver_diagnostics = last_solver_diagnostics,
     emission_cache = state$.emission_stats,
     phase_allocations = phase_metrics,

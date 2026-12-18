@@ -687,15 +687,18 @@ GEModel = setRefClass(
       # Check the LU factorization even for a consistent or zero
       # right-hand side. Then check the residual in the original units.
       phase = "factorization"
+      balancing = .balancing_record()
       iterationSolution = tryCatch({
         factor = Matrix::lu(bigMatrix)
-        candidate = .pivot_checked_solution(bigMatrix, exoVector, factor)
+        candidate = .pivot_checked_solution(bigMatrix, exoVector, factor,
+                                            evidence = balancing)
         names(candidate) = colnames(bigMatrix)
         phase = "candidate-acceptance"
         .legacy_check_solution(bigMatrix, candidate, exoVector)
+        lastDiagnostics$balancing <<- .balancing_result(balancing, TRUE)
         candidate
       }, error = function(error) {
-        stop(.gemodelr_solve_condition(
+        failure = .gemodelr_solve_condition(
           error, "legacy", lastDiagnostics$requested_backend,
           primary_class = "GEModelR_numerical_error",
           failure_phase = phase,
@@ -704,7 +707,9 @@ GEModel = setRefClass(
           remediation = list(
             action = "Check the closure for dependent constraints and review equation scaling"
           )
-        ))
+        )
+        failure$diagnostic_evidence$balancing = .balancing_result(balancing, FALSE)
+        stop(failure)
       })
       return(iterationSolution)
     },
@@ -1048,6 +1053,7 @@ GEModel = setRefClass(
         elapsed = proc.time()[[3L]] - solve_started
         peak = sparse_gc_bytes()
         list(
+          balancing = lastDiagnostics$balancing,
           true_residual_history = list(),
           residual_evidence = list(
             available = FALSE,

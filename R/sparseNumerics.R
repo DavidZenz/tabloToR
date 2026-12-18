@@ -97,10 +97,28 @@ sparse_compound_rows = function(value) {
   factor
 }
 
+# Keep only scalar evidence from the most recent linear system. The mutable
+# record is private to one call and never enters a checkpoint.
+.balancing_record = function() {
+  list2env(list(attempted = FALSE, passes = 0L, change = NA_real_,
+                initial_pivot = NA_real_, balanced_pivot = NA_real_,
+                limit_reached = FALSE, accepted = FALSE,
+                reason = "factorization failed"), parent = emptyenv())
+}
+
+.balancing_result = function(record, accepted) {
+  result = as.list(record)
+  result$accepted = accepted
+  if (accepted) result$reason = if (record$attempted) {
+    "accepted after balancing"
+  } else "accepted without balancing"
+  result[sort(names(result), method = "radix")]
+}
+
 # A small LU pivot can reflect the choice of units. For a suspect
 # factorization only, retry with scaled equations and unknowns. Keep the
 # check on the original, unscaled residual before applying any updates.
-.pivot_checked_solution = function(A, rhs, factor, order = NULL) {
+.pivot_checked_solution = function(A, rhs, factor, order = NULL, evidence = NULL) {
   limit = 1e-12
   d = abs(Matrix::diag(factor@U, names = FALSE))
   if (!length(d) || any(!is.finite(d)) || any(d == 0)) {
@@ -110,13 +128,22 @@ sparse_compound_rows = function(value) {
   # column when its units magnify both the column and the final pivot.
   magnitude = max(max(d), Matrix::norm(A, type = "M"))
   if (!is.finite(magnitude)) stop("Invalid matrix scale", call. = FALSE)
-  if (min(d) / magnitude >= limit) {
+  initial = min(d) / magnitude
+  if (!is.null(evidence)) {
+    evidence$initial_pivot = initial
+    evidence$reason = "candidate rejected"
+  }
+  if (initial >= limit) {
     return(as.numeric(Matrix::solve(factor, as.numeric(rhs), tol = limit)))
   }
 
   # Balance geometric means of the stored nonzero entries. Multiplying
   # an equation or changing a column's units adds a row or column offset
   # to the log magnitudes. Fit those offsets by alternating averages.
+  if (!is.null(evidence)) {
+    evidence$attempted = TRUE
+    evidence$reason = "invalid scaling"
+  }
   B = Matrix::drop0(methods::as(A, "generalMatrix"))
   if (!inherits(B, "dgCMatrix")) B = methods::as(B, "CsparseMatrix")
   if (!inherits(B, "dgCMatrix") || !all(is.finite(B@x))) {
@@ -133,10 +160,24 @@ sparse_compound_rows = function(value) {
     stop("Cannot scale an empty equation or column", call. = FALSE)
   }
   logColumns = numeric(ncol(B))
-  for (pass in seq_len(12L)) {
-    logRows = (byRow - as.numeric(pattern %*% logColumns)) / rowCount
-    fromRows = as.numeric(Matrix::crossprod(pattern, logRows))
-    logColumns = (byColumn - fromRows) / columnCount
+  # Slowly connected patterns may need more than twelve sweeps. The
+  # stopping rule only bounds scaling work. Acceptance still requires
+  # the pivot test below and a residual in the original units.
+  logRows = numeric(nrow(B))
+  for (pass in seq_len(48L)) {
+    nextRows = (byRow - as.numeric(pattern %*% logColumns)) / rowCount
+    fromRows = as.numeric(Matrix::crossprod(pattern, nextRows))
+    nextColumns = (byColumn - fromRows) / columnCount
+    change = max(abs(nextRows - logRows), abs(nextColumns - logColumns))
+    if (!is.finite(change)) stop("Non-finite balancing step", call. = FALSE)
+    logRows = nextRows
+    logColumns = nextColumns
+    if (pass >= 12L && change < 1e-8) break
+  }
+  if (!is.null(evidence)) {
+    evidence$passes = pass
+    evidence$change = change
+    evidence$limit_reached = pass == 48L
   }
   rows = 2^logRows
   columns = 2^logColumns
@@ -148,11 +189,18 @@ sparse_compound_rows = function(value) {
   if (any(!is.finite(B@x)) || any(B@x == 0) || length(B@x) != length(pattern@x)) {
     stop("Invalid coefficient after rescaling", call. = FALSE)
   }
+  if (!is.null(evidence)) evidence$reason = "balanced factorization failed"
   refactor = if (is.null(order)) Matrix::lu(B) else Matrix::lu(B, order = order)
   pivots = abs(Matrix::diag(refactor@U, names = FALSE))
-  if (any(!is.finite(pivots)) || min(pivots) < limit * max(pivots, abs(B@x))) {
+  relative = if (length(pivots)) min(pivots) / max(pivots, abs(B@x)) else NA_real_
+  if (!is.null(evidence)) {
+    evidence$balanced_pivot = relative
+    evidence$reason = "small or invalid balanced pivot"
+  }
+  if (!is.finite(relative) || relative < limit) {
     stop("Small pivot after balancing the equations", call. = FALSE)
   }
+  if (!is.null(evidence)) evidence$reason = "balanced candidate rejected"
   y = Matrix::solve(refactor, as.numeric(rhs) / rows, tol = limit)
   as.numeric(y) / columns
 }

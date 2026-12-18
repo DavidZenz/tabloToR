@@ -2084,6 +2084,69 @@ test_that("a change of column units cannot hide a tiny final pivot", {
   }
 })
 
+test_that("balancing recovers a slowly converging change of units", {
+  # Strictly diagonally dominant before independently changing row and column units.
+  A = diag(c(8,7,6,6,6,6,8,6,6,7,7,7))
+  A[cbind(1:11, 2:12)] = c(1,2,2,2,1,1,1,2,1,2,1)
+  A[cbind(2:12, 1:11)] = -c(1,2,1,2,1,2,1,2,2,1,2)
+  x = c(1,2,4,1,4,5,1,5,1,2,2,3)
+  for (power in c(60,70,75,80,85,90,100,120,160)) {
+    r = 2^(power * c(0,1,1,0,-1,0,1,1,0,-1,-1,1))
+    k = 2^(power * c(-1,-1,0,-1,-1,-1,0,0,1,1,0,1))
+    for (valid in c(TRUE, FALSE)) {
+      B = A
+      if (!valid) B[12, ] = B[10, ] + B[11, ]
+      rhs = as.numeric(B %*% x) * r
+      ij = which(B != 0, arr.ind = TRUE)
+      M = Matrix::sparseMatrix(i = ij[, 1], j = ij[, 2],
+        x = B[ij] * r[ij[, 1]] * k[ij[, 2]])
+      evidence = .balancing_record()
+      if (valid) {
+        y = .pivot_checked_solution(M, rhs, Matrix::lu(M), evidence = evidence)
+        expect_true(evidence$attempted)
+        expect_true(evidence$passes >= 12L && evidence$passes <= 48L)
+        expect_lt(max(abs(y * k - x)), 1e-6)
+        expect_lt(sparse_true_residual(M, y, rhs)$relative_l2, 2e-7)
+        z = solve_sparse_system(M, rhs)
+        expect_lt(max(abs(z * k - x)), 1e-6)
+      } else {
+        expect_error(.pivot_checked_solution(M, rhs, Matrix::lu(M)))
+        rhs[12] = rhs[12] + r[12]
+        expect_error(solve_sparse_system(M, rhs))
+      }
+    }
+  }
+})
+
+test_that("diagnostics describe the last Matrix or legacy linear solve", {
+  for (engine in c("sparse", "legacy")) {
+    lines = c("variable (change) a;", "variable (change) x;",
+              "variable (change) y;", "equation first x + y = a;",
+              "equation second x + 2 * y = 3 * a;")
+    model = load_from_tablo(lines, "a", engine)
+    model$setShocks(c("a[]" = 1))
+    suppressMessages(model$solveModel(iter = 1L, steps = 1L, engine = engine,
+                                    diagnostics = TRUE, postsim = FALSE))
+    b = model$lastDiagnostics$balancing
+    expect_true(b$accepted)
+    expect_false(b$attempted)
+    expect_identical(b$passes, 0L)
+    checkpoint = tempfile()
+    model$saveState(checkpoint)
+    restored = GEModel$new()
+    restored$loadState(checkpoint)
+    expect_identical(restored$lastDiagnostics$balancing, b)
+    lines[5] = "equation second x + y = 2 * a;"
+    invalid = load_from_tablo(lines, "a", engine)
+    invalid$setShocks(c("a[]" = 1))
+    expect_error(suppressMessages(invalid$solveModel(iter = 1L, steps = 1L,
+      diagnostics = TRUE, postsim = FALSE, engine = engine)),
+      class = "GEModelR_numerical_error")
+    expect_false(invalid$lastDiagnostics$balancing$accepted)
+    expect_true(nzchar(invalid$lastDiagnostics$balancing$reason))
+  }
+})
+
 test_that("a change of units preserves the solution of an anchored price network", {
   # Connected cycle, with an added level constraint on the first price.
   n = 8L
