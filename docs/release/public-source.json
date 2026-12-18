@@ -221,6 +221,7 @@
     "tools/release/prepare-release.cjs",
     "tools/release/prepare-release.test.cjs",
     "tools/seal_phase03_identity.R",
+    "tools/source_review.R",
     "vignettes/architecture.Rmd",
     "vignettes/backend-selection.Rmd",
     "vignettes/closure-swaps.Rmd",
@@ -2011,6 +2012,14 @@
       "reason": "Raw benchmark measurements, solutions, repair evidence, or internal optimization notes"
     },
     {
+      "path": "benchmarks/compare_builds.R",
+      "reason": "Private cross-version timing worker"
+    },
+    {
+      "path": "benchmarks/compare_builds.py",
+      "reason": "Private cross-version timing coordinator"
+    },
+    {
       "path": "benchmarks/compare_repair_gtap.R",
       "reason": "Raw benchmark measurements, solutions, repair evidence, or internal optimization notes"
     },
@@ -2049,6 +2058,10 @@
     {
       "path": "benchmarks/sparse-schur-prototype.R",
       "reason": "Development benchmark scratch/prototype; not part of the supported public runner"
+    },
+    {
+      "path": "benchmarks/test_compare_builds.py",
+      "reason": "Private cross-version benchmark validation"
     },
     {
       "path": "benchmarks/validate_closure_swaps.R",

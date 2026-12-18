@@ -126,3 +126,41 @@ of seven initial identities passed. The CIF discrepancy was independently
 confirmed from the original HAR values. The structured solver estimated
 160.77 GiB for 40,508,746 equations. The 32 GiB budget on a 62 GiB host
 stopped the run before emission. Full-scale solves remain unverified.
+
+## Compare installed versions on Linux
+
+Run from the development checkout with Python 3, taskset, Rscript and two
+separately installed builds. Use a trusted local RDS list. Supply `data`
+(the database accepted by loadData), `closure` (character vector), named
+numeric `shocks`, `backend`, `variables`, `gtap = TRUE` and optionally
+`swaps` (two arguments for swapClosure). Choose an available logical CPU
+and a fresh private output directory. Intermediate solution files can
+contain restricted data, especially after an interrupted comparison.
+
+```sh
+rtk python3 -B benchmarks/test_compare_builds.py
+rtk python3 -B benchmarks/compare_builds.py --reference "$OLD_LIB" --candidate "$NEW_LIB" \
+  --case "$PRIVATE/case12.rds" --tablo "$TABLO" --regions 12 --cpu 3 \
+  --output "$PRIVATE/comparison12"
+```
+
+Each of six balanced blocks uses fresh single-threaded workers with a
+fixed seed and the same CPU. Use `--intermediate LIB` with multiples of
+six blocks to balance all permutations. Use `--profile` in a separate
+directory for 10 ms R profiles. The runner compares one sparse step with
+position caching disabled. It checks solver acceptance, residuals, index,
+solution, compact outputs and updated GTAP headers before recording
+ratios to the reference. The maximum absolute gap allowed is 1e-6.
+Inspect builds.csv, samples.csv and pairs.csv together. Peak memory is
+process high-water RSS in MiB through the solve. Timings are seconds.
+
+At 48 regions and above the default is four pairs. The runner takes an
+exclusive lock and measures ten seconds before each worker. The core
+and its siblings must be at most 5% busy with no swap traffic, a readable
+frequency, one-minute load below 1 and at least 9000, 13000 or 18500 MiB
+available at 48, 64 or other large sizes respectively. A busy sibling,
+swap traffic, frequency variation above 10%, available memory below
+4096 MiB or load above 1.5 during a large block stops further blocks.
+Check deferred.txt and require a complete clean run before interpreting
+large results. Smaller runs can finish on a shared host. Treat those
+ratios as exploratory and inspect the issues column even on usable pairs.
