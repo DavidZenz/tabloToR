@@ -6,7 +6,48 @@
                          model$closure, model$.closureSwaps)
 }
 
+# Fast path for batches from the GTAP helpers and other canonical producers.
+# Quotes are required. Bare numeric indices have different ordinal semantics.
+# Unusual labels or an unknown member take the existing parser and error path.
+.closure_quoted_batch = function(labels, index) {
+  count = length(labels)
+  if (count < 32L || !is.character(labels) || !is.null(attributes(labels)) ||
+      anyNA(labels)) return(NULL)
+  name = sub("\\[.*$", "", labels[[1L]])
+  if (!grepl("\\A[a-z][a-z0-9_.]*\\z", name, perl = TRUE)) return(NULL)
+  id = index$variable_by_name[[name]]
+  if (is.null(id)) return(NULL)
+  v = index$variables[[id]]
+  axes = length(v$sets)
+  prefix = paste0(name, '["')
+  if (!axes || !all(startsWith(labels, prefix) & endsWith(labels, '"]'))) {
+    return(NULL)
+  }
+  body = substring(labels, nchar(prefix) + 1L, nchar(labels) - 2L)
+  if (!all(grepl('\\A[A-Za-z0-9_.-]+(?:","[A-Za-z0-9_.-]+)*\\z',
+                 body, perl = TRUE))) return(NULL)
+  parts = strsplit(body, '","', fixed = TRUE)
+  if (any(lengths(parts) != axes)) return(NULL)
+  members = matrix(unlist(parts, use.names = FALSE), nrow = axes)
+  offset = integer(count)
+  stride = 1L
+  for (axis in seq_len(axes)) {
+    pos = match(members[axis, ], index$sets[[v$sets[[axis]]]]$values)
+    if (anyNA(pos)) return(NULL)
+    offset = offset + (pos - 1L) * stride
+    stride = stride * v$lengths[[axis]]
+  }
+  list(
+    position = as.integer(v$global_start + offset), id = rep.int(id, count),
+    label = labels, exogenous = rep.int(isTRUE(v$exogenous), count),
+    column = as.integer(v$endo_start + offset),
+    change = rep.int(isTRUE(v$change), count)
+  )
+}
+
 .closure_coordinates = function(labels, index) {
+  batch = .closure_quoted_batch(labels, index)
+  if (!is.null(batch)) return(batch)
   refs = lapply(labels, sparse_parse_label, include_positions = TRUE)
   position = vapply(refs, sparse_global_for_ref, integer(1),
                     state = list(), bindings = list(), index = index)

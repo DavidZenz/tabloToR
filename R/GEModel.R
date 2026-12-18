@@ -242,8 +242,10 @@ GEModel = setRefClass(
       prepared = tryCatch({
         legacy_results = tryCatch(processTablo(tabloPath),
                                   error = function(error) NULL)
-        sparse_results = tryCatch(sparse_process_tablo(tabloPath),
-                                  error = function(error) NULL)
+        sparse_results = tryCatch(
+          sparse_process_tablo(tabloPath, legacy_results$statements),
+          error = function(error) NULL
+        )
         results = if (!is.null(legacy_results)) {
           legacy_results
         } else {

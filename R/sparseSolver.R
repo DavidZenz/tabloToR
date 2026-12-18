@@ -878,8 +878,8 @@ sparse_make_state = function(data) {
   invisible(NULL)
 }
 
-sparse_process_tablo = function(tabloPath) {
-  statements = tabloToStatements(tabloPath)
+sparse_process_tablo = function(tabloPath, statements = NULL) {
+  if (is.null(statements)) statements = tabloToStatements(tabloPath)
   sparse_spec = sparse_compile_spec(statements)
   # Run initialization formulas alongside reads so each sees all prior
   # assignments, including values used to populate subsequent sets.
@@ -1481,19 +1481,27 @@ sparse_resolve_shocks = function(model, state, index) {
   if (!length(explicit)) {
     explicit = sparse_shocks_from_variable_values(model, index)
   }
-  positions = integer(length(explicit$labels))
-  ordinary = exogenous = logical(length(positions))
-  for (i in seq_along(explicit$labels)) {
-    ref = sparse_parse_label(explicit$labels[[i]], include_positions = TRUE)
-    id = index$variable_by_name[[ref$name]]
-    if (is.null(id)) {
-      stop(sprintf("Shock references unknown variable %s", ref$name),
-           call. = FALSE)
+  batch = .closure_quoted_batch(explicit$labels, index)
+  if (!is.null(batch)) {
+    positions = batch$position
+    variable = index$variables[[batch$id[[1L]]]]
+    exogenous = .closure_is_exogenous(variable, positions)
+    ordinary = batch$change
+  } else {
+    positions = integer(length(explicit$labels))
+    ordinary = exogenous = logical(length(positions))
+    for (i in seq_along(explicit$labels)) {
+      ref = sparse_parse_label(explicit$labels[[i]], include_positions = TRUE)
+      id = index$variable_by_name[[ref$name]]
+      if (is.null(id)) {
+        stop(sprintf("Shock references unknown variable %s", ref$name),
+             call. = FALSE)
+      }
+      variable = index$variables[[id]]
+      positions[[i]] = sparse_global_for_ref(ref, state, list(), index)
+      exogenous[[i]] = .closure_is_exogenous(variable, positions[[i]])
+      ordinary[[i]] = isTRUE(variable$change)
     }
-    variable = index$variables[[id]]
-    positions[[i]] = sparse_global_for_ref(ref, state, list(), index)
-    exogenous[[i]] = .closure_is_exogenous(variable, positions[[i]])
-    ordinary[[i]] = isTRUE(variable$change)
   }
   totals = .shock_totals(positions, explicit$values)
   first = totals$first
@@ -3868,7 +3876,9 @@ sparse_solve_one_step = function(state, model, index, shocks, backend,
   extrapolate_coefficients = extrapolate && length(coefficient_names) > 0L
   max_nnz = 0
   residual_history = list()
-  solver_diagnostics_history = list()
+  # Keep the latest detailed backend record. A full substep solution
+  # can be large. The separate residual history still covers every step.
+  last_solver_diagnostics = NULL
   capability_history = list()
   cleanup_history = list()
   for (iteration in seq_len(iter)) {
@@ -3910,9 +3920,7 @@ sparse_solve_one_step = function(state, model, index, shocks, backend,
         index = solved$index
         if (!is.null(solved$solver_diagnostics)) {
           if (!isTRUE(diagnostics)) solved$solver_diagnostics$solution = NULL
-          solver_diagnostics_history[[
-            if (isTRUE(diagnostics)) length(solver_diagnostics_history) + 1L else 1L
-          ]] = solved$solver_diagnostics
+          last_solver_diagnostics = solved$solver_diagnostics
         }
         if (!is.null(solved$capability_evidence)) {
           capability_history[[length(capability_history) + 1L]] =
@@ -3958,9 +3966,7 @@ sparse_solve_one_step = function(state, model, index, shocks, backend,
             } else list(),
             capability_history = capability_history,
             cleanup_history = cleanup_history,
-            solver_diagnostics = if (length(solver_diagnostics_history)) {
-              solver_diagnostics_history[[length(solver_diagnostics_history)]]
-            } else NULL,
+            solver_diagnostics = last_solver_diagnostics,
             emission_cache = state$.emission_stats,
             phase_allocations = phase_metrics,
             phase_seconds = phase_metrics[c(
@@ -4050,9 +4056,7 @@ sparse_solve_one_step = function(state, model, index, shocks, backend,
       status = "complete", scope = "solve", resources = "none retained"
     ),
     cleanup_history = cleanup_history,
-    solver_diagnostics = if (length(solver_diagnostics_history)) {
-      solver_diagnostics_history[[length(solver_diagnostics_history)]]
-    } else NULL,
+    solver_diagnostics = last_solver_diagnostics,
     emission_cache = state$.emission_stats,
     phase_allocations = phase_metrics,
     phase_seconds = phase_metrics[c("matrix_seconds",

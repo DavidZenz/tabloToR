@@ -118,3 +118,28 @@ test_that("requested detailed reference diagnostics retain their solution field"
                  length(model$solution))
   expect_true(all(is.finite(model$lastDiagnostics$solver_diagnostics$solution)))
 })
+
+test_that("multi-step diagnostics retain the most recent solve and all residuals", {
+  model = make_cpp_structured_model()
+  partition = function(index, state) list(stages = list(NULL),
+    external = sparse_external_block_partition(index, state))
+  step = sparse_solve_one_step
+  calls = 0L
+  previous = NULL
+  with_mocked_bindings(
+    model$solveModel(iter = 2L, steps = c(1L, 3L), engine = "sparse",
+      postsim = FALSE, backend = "StructuredSchurFGMRES", diagnostics = TRUE,
+      output = "compact"),
+    sparse_gtap_elimination_partition = partition,
+    sparse_solve_one_step = function(...) {
+      current = step(...)
+      calls <<- calls + 1L
+      previous <<- current$solver_diagnostics
+      current
+    }, .package = "GEModelR")
+  expect_equal(calls, 8L)
+  expect_length(model$lastDiagnostics$true_residual_history, calls)
+  expect_length(previous$solution, length(model$solution))
+  expect_identical(model$lastDiagnostics$solver_diagnostics, previous)
+  expect_true(all(is.finite(previous$solution)))
+})

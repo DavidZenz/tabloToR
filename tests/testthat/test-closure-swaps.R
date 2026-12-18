@@ -39,6 +39,30 @@ test_that("both engines support partial closures and restore swapped state", {
   }
 })
 
+test_that("a batch of quoted members resolves like separate coordinate lookups", {
+  m = make_three_region_model()
+  m$swapClosure("tax[east]", "q[east]")
+  index = m$sparseIndex
+  labels = rep(c('tax["south"]', 'tax["north"]', 'tax["east"]'), 12L)
+  actual = .closure_quoted_batch(labels, index)
+  expect_false(is.null(actual))
+  parts = lapply(labels, .closure_coordinates, index = index)
+  for (field in names(actual)) {
+    expect_identical(actual[[field]], unlist(lapply(parts, `[[`, field)))
+  }
+  expect_null(.closure_quoted_batch(rep("tax[1]", 32L), index))
+  for (item in c('tax["1"]', 'tax["zzz"]', 'tax["SOUTH"]', 'q["east"]',
+                 'tax["north","east"]', 'tax["north",""]', 'tax["north"] ')) {
+    expect_null(.closure_quoted_batch(c(labels, item), index))
+  }
+  m$explicitShocks = list(labels = labels, values = seq_along(labels))
+  expect_error(sparse_resolve_shocks(m, m$sparseState, index), "not in")
+  m$explicitShocks$values[seq(3, length(labels), by = 3)] = rep(c(7, -7), 6)
+  resolved = sparse_resolve_shocks(m, m$sparseState, index)
+  expect_identical(resolved$labels, labels[1:2])
+  expect_equal(resolved$values, c(210, 222))
+})
+
 test_that("closure changes validate the entire batch before mutation", {
   for (engine in c("sparse", "legacy")) {
     m = make_three_region_model(engine)
