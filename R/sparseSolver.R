@@ -571,6 +571,9 @@ sparse_make_state = function(data) {
       GEModelR_committed_state_error = list(
         action = "Inspect the model state and retry the failed commit"
       ),
+      GEModelR_numerical_error = list(
+        action = "Check closure rank, equation scaling and the full relative residual"
+      ),
       list(action = "Review the model inputs and solver evidence before retrying")
     )
   }
@@ -2427,19 +2430,36 @@ sparse_as_sparsem_csr = function(A) {
 }
 # Ordering was measured with singleton reduction on medium GTAP v7
 # systems. Explicit controls and other layouts retain their own defaults.
-.sparse_matrix_order = function(index, nnz, reduction) {
+.sparse_order_decision = function(index, nnz, reduction) {
+  decision = function(order, reason) list(lu_order = order, lu_order_reason = reason)
   override = getOption("GEModelR.sparse.lu_order")
-  if (!is.null(override)) return(.sparse_integer_control(override))
+  if (!is.null(override)) return(decision(.sparse_integer_control(override), "explicit"))
+  if (!isTRUE(getOption("GEModelR.sparse.auto_order", TRUE))) {
+    return(decision(3L, "automatic ordering disabled"))
+  }
+  if (reduction == "off") return(decision(3L, "reduction disabled"))
+  if (length(index$swaps)) return(decision(3L, "indexed closure"))
   n = index$endogenous_count
-  if (!isTRUE(getOption("GEModelR.sparse.auto_order", TRUE)) ||
-      reduction == "off" || length(index$swaps) ||
-      n < 40000 || n > 46000 || nnz / n < 3.8 || nnz / n > 4 ||
-      !length(index$sets$reg$values) %in% 16:23 ||
-      !length(index$sets$comm$values) %in% 4:6 ||
+  regions = length(index$sets$reg$values)
+  goods = length(index$sets$comm$values)
+  if (n < 40000 || n > 46000 || !regions %in% 16:23 || !goods %in% 4:6 ||
       !all(c("qxs", "pfob", "pmds", "pca", "qtmfsd", "walraslack") %in%
            names(index$variable_by_name)) ||
-      !setequal(index$closure_names, .gtap_standard_variables())) return(3L)
-  2L
+      !setequal(index$closure_names, .gtap_standard_variables())) {
+    return(decision(3L, "outside measured GTAP systems"))
+  }
+  density = nnz / n
+  if (density >= 3.8 && density <= 4) return(decision(2L, "GTAP 3.8-4.0"))
+  measured = (goods == 6L && regions %in% 16:17) ||
+    (goods == 5L && regions == 19L) || (goods == 4L && regions %in% 22:23)
+  if (measured && density >= 4.30 && density <= 4.45) {
+    return(decision(2L, "GTAP 4.30-4.45"))
+  }
+  decision(3L, "unmeasured layout or density")
+}
+
+.sparse_matrix_order = function(index, nnz, reduction) {
+  .sparse_order_decision(index, nnz, reduction)$lu_order
 }
 
 solve_sparse_system = function(A, rhs, backend = "Matrix",
@@ -3462,10 +3482,25 @@ sparse_estimate_memory = function(model, index, engine = "sparse",
   # the Matrix factor and its owned native snapshot.
   structured = !is.null(structured_partition)
   if (structured) factor_bytes = factor_bytes * 2
+  # A suspect LU may keep the first factor live while constructing the
+  # balanced matrix, log pattern, scaling vectors and replacement factor.
+  retry = if (backend == "Matrix") {
+    factor_bytes + 3 * matrix_bytes + 12 * rhs_bytes
+  } else 0
   sparse_copies = if (structured) 3 * matrix_bytes else matrix_bytes
   peak = input_bytes + variable_bytes + triplet_bytes + sparse_copies +
-    factor_bytes + rhs_bytes + metadata_bytes + sum(unlist(schur))
+    factor_bytes + retry + rhs_bytes + metadata_bytes + sum(unlist(schur))
   list(
+    stage = "preflight",
+    backend = backend,
+    ordering = if (backend == "Matrix") {
+      order = getOption("GEModelR.sparse.lu_order")
+      if (!is.null(order)) paste("explicit", order) else if (
+        isTRUE(getOption("GEModelR.sparse.auto_order", TRUE))
+      ) "automatic after assembly" else "default 3"
+    } else NA_character_,
+    factor_fill_uncertain = TRUE,
+    estimated_retry_bytes = retry,
     engine = engine,
     har_input_bytes = input_bytes,
     model_variable_bytes = variable_bytes,
@@ -3488,14 +3523,15 @@ sparse_estimate_memory = function(model, index, engine = "sparse",
 
 sparse_check_budget = function(estimate, budget) {
   if (is.null(budget) || !length(budget) || is.na(budget)) return(invisible(NULL))
-  if (estimate$estimated_peak_bytes > budget) {
+  if (!is.finite(estimate$estimated_peak_bytes) || estimate$estimated_peak_bytes > budget) {
+    stage = if (is.null(estimate$stage)) "preflight" else estimate$stage
     stop(sprintf(
       paste(
-        "Sparse preflight estimates %.3g GiB peak allocation,",
+        "Sparse %s estimates %.3g GiB peak allocation,",
         "above the configured %.3g GiB budget.",
         "Use a smaller model or raise setMemoryBudget() if memory permits."
       ),
-      estimate$estimated_peak_bytes / 1024^3, budget / 1024^3
+      stage, estimate$estimated_peak_bytes / 1024^3, budget / 1024^3
     ), call. = FALSE)
   }
   invisible(NULL)
@@ -3530,8 +3566,8 @@ sparse_check_budget = function(estimate, budget) {
   index = emitted$index
   coefficient_matrix = emitted$A
   if (identical(backend, "Matrix")) {
-    backend_preflight$capability_evidence$lu_order =
-      .sparse_matrix_order(index, emitted$nnz, reduction)
+    choice = .sparse_order_decision(index, emitted$nnz, reduction)
+    backend_preflight$capability_evidence[names(choice)] = choice
   }
   if (isTRUE(measure)) {
     matrix_end = proc.time()[[3L]]

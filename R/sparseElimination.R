@@ -511,6 +511,9 @@ sparse_exact_structured_solve = function(A, rhs, partition,
       external_columns[columns[paired]] = external$global_group
       promoted = sum(paired)
     }
+    memory = .sparse_reduced_memory(
+      partition, records, current_A, current_rhs, external_rows
+    )
     # Elimination preserves the residual on the kept rows, but can
     # increase the RHS norm. Budget its relative error in original units.
     requested_tolerance = getOption("GEModelR.sparse.schur_tolerance")
@@ -555,6 +558,7 @@ sparse_exact_structured_solve = function(A, rhs, partition,
     rm(reduced_result)
     gc(verbose = FALSE)
   } else {
+    memory = .sparse_reduced_memory(partition, records, current_A, current_rhs)
     reduced_solution = sparse_btf_solve(current_A, current_rhs, lu_order)
   }
   solution = reduced_solution
@@ -568,6 +572,7 @@ sparse_exact_structured_solve = function(A, rhs, partition,
   }
   list(
     solution = as.numeric(solution),
+    reduced_memory = memory,
     reduced_dimension = nrow(current_A),
     reduced_nnz = length(current_A@x),
     eliminated_groups = if (length(records)) {

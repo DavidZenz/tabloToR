@@ -4,6 +4,12 @@
 )
 
 .sparse_validate_controls = function(backend) {
+  for (key in c("GEModelR.sparse.auto_order", "GEModelR.sparse.cache_positions")) {
+    value = getOption(key, FALSE)
+    if (!is.logical(value) || length(value) != 1L || !is.null(dim(value)) || is.na(value)) {
+      stop(key, " must be TRUE or FALSE", call. = FALSE)
+    }
+  }
   limit = getOption("GEModelR.sparse.structured_residual_tolerance", 2e-7)
   if (!is.numeric(limit) || length(limit) != 1L || !is.null(dim(limit)) ||
       !is.finite(limit) || limit < 0 || limit > 2e-7) {
@@ -55,6 +61,7 @@
     model, index, budget = budget, postsim = postsim, state = state,
     backend = backend, structured_partition = partition
   )
+  if (!is.null(partition)) partition$preflight = estimate
   list(index = index, partition = partition, estimate = estimate)
 }
 
@@ -100,4 +107,35 @@ sparse_schur_memory = function(partition, backend) {
     # factors of those original dimensions will be allocated.
     sparse_factor_scratch_bytes = (24 + 8 * 32) * sum(local)
   )
+}
+
+# Recheck allocation after elimination and global promotion. The first
+# reconstruction record references the original matrix and right hand side.
+.sparse_reduced_memory = function(partition, records, A, rhs, groups = NULL) {
+  pre = partition$preflight
+  if (is.null(pre)) return(NULL)
+  schur = pre$estimated_schur_bytes
+  if (!is.null(groups)) {
+    partition$external$row_group = groups
+    partition$swap_columns = NULL
+    schur = sparse_schur_memory(partition, pre$backend)
+  }
+  retained = 0
+  if (length(records)) {
+    first = records[[1L]]
+    first$A = first$rhs = NULL
+    retained = as.numeric(object.size(first)) + as.numeric(object.size(records[-1L]))
+  }
+  reduced = as.numeric(object.size(A)) + as.numeric(object.size(rhs))
+  # Keep the original factor allowance. The observed reduced matrix may
+  # require more space than predicted by the original triplet capacity.
+  extra = max(0, 4 * reduced - pre$estimated_factor_workspace_bytes)
+  peak = pre$estimated_peak_bytes - sum(unlist(pre$estimated_schur_bytes)) +
+    sum(unlist(schur)) + retained + extra
+  estimate = list(stage = "post-elimination", backend = pre$backend,
+                  reduced_bytes = reduced, reconstruction_bytes = retained,
+                  extra_factor_bytes = extra, estimated_schur_bytes = schur,
+                  estimated_peak_bytes = peak, budget_bytes = pre$budget_bytes)
+  sparse_check_budget(estimate, pre$budget_bytes)
+  estimate
 }

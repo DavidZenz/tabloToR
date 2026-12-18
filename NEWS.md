@@ -17,7 +17,12 @@
 - `model$gtap()` provides a GTAP v7 closure, seven accounting checks, tariff
   scenarios, results and a reloadable database. The quota guide shows how
   to estimate a tariff equivalent.
-- Matrix selects LU order 2 for a bounded set of medium GTAP layouts.
+- Matrix selects LU order 2 for two measured ranges of medium GTAP layouts.
+  Diagnostics explain the selected order. Memory estimates include retry
+  storage and structured solves recheck the budget after elimination.
+- Both runtimes share parsed statements. Canonical batches of at least
+  32 coordinates use vectorized lookup. Multistep solves keep the latest
+  detailed solver result and preserve the residual history.
   Explicit LU orders still take precedence. Reusing sparse emission
   positions is opt-in.
 

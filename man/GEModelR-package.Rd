@@ -242,6 +242,14 @@ not change numerical defaults when unset.
 The existing \code{memory_budget} argument to \code{solveModel()} overrides
 the per-instance budget for a solve, while \code{setMemoryBudget(bytes)}
 sets that instance's budget. No global solver-memory option is defined.
+Sparse estimates include a reserve for Matrix retries. Sparse LU fill
+depends on the assembled matrix and ordering. The budget limits estimated
+allocation and cannot cap process RSS. Structured backends check the
+budget before assembly and again on the surviving system after elimination.
+With detailed diagnostics inspect \code{solver_diagnostics$reduced_memory}.
+Matrix reports \code{lu_order_reason} in \code{capability_evidence}.
+Only the latest solver payload is retained across integration steps.
+Residual, capability and cleanup histories remain available.
 Transaction/fault controls and structural or numerical caches are private
 implementation details.
 }

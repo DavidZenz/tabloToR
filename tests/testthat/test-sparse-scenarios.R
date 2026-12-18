@@ -64,6 +64,22 @@ test_that("Matrix auto ordering respects eligibility and explicit controls", {
   expect_identical(.sparse_matrix_order(index, 154731, "auto"), 2L)
   expect_identical(.sparse_matrix_order(index, 154731, "off"), 3L)
   expect_identical(.sparse_matrix_order(index, 180000, "auto"), 3L)
+  expect_identical(.sparse_matrix_order(index, 173349, "auto"), 2L)
+  expect_identical(.sparse_matrix_order(index, 171200, "auto"), 3L)
+  newer = index
+  for (shape in list(c(16, 6), c(17, 6), c(19, 5), c(22, 4), c(23, 4))) {
+    newer$sets$reg$values = seq_len(shape[1])
+    newer$sets$comm$values = seq_len(shape[2])
+    newer$endogenous_count = 42810L
+    choice = .sparse_order_decision(newer, 186594, "auto")
+    expect_identical(choice$lu_order, 2L)
+    expect_match(choice$lu_order_reason, "4.30")
+  }
+  newer$sets$reg$values = 1:21
+  expect_identical(.sparse_matrix_order(newer, 186594, "auto"), 3L)
+  newer = index
+  newer$closure_names = newer$closure_names[-1L]
+  expect_identical(.sparse_matrix_order(newer, 173349, "auto"), 3L)
   index$swaps = list(column = 1L)
   expect_identical(.sparse_matrix_order(index, 154731, "auto"), 3L)
   index$swaps = NULL
@@ -71,6 +87,8 @@ test_that("Matrix auto ordering respects eligibility and explicit controls", {
   expect_identical(.sparse_matrix_order(index, 154731, "auto"), 3L)
   options(GEModelR.sparse.lu_order = 1L)
   expect_identical(.sparse_matrix_order(index, 154731, "auto"), 1L)
+  expect_identical(.sparse_order_decision(index, 173349, "auto")$lu_order_reason,
+                   "explicit")
 })
 
 test_that("Schur panels cover each global column once across batches", {
