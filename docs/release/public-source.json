@@ -15,11 +15,14 @@
     "R/GEModel.R",
     "R/RcppExports.R",
     "R/apiDocumentation.R",
+    "R/closure.R",
     "R/coefficientProcessing.R",
     "R/equationLevelGenerator.R",
     "R/equationMatrixProcessing.R",
     "R/equationProcessing.R",
     "R/formulaProcessing.R",
+    "R/gtap.R",
+    "R/gtapBalance.R",
     "R/helpers.R",
     "R/identityMigration.R",
     "R/main.R",
@@ -44,6 +47,7 @@
     "R/sparseSchurComplement.R",
     "R/sparseSolver.R",
     "R/sparseSuiteSparse.R",
+    "R/tabloDivision.R",
     "R/tabloToStatements.R",
     "R/updateGenerator.R",
     "R/variableGenerator.R",
@@ -118,6 +122,7 @@
     "tests/testthat/fixtures/update.tab",
     "tests/testthat/helper-baseline-artifacts.R",
     "tests/testthat/helper-compatibility.R",
+    "tests/testthat/helper-gtap.R",
     "tests/testthat/helper-gtap12a-reference-preflight.R",
     "tests/testthat/helper-native-portability.R",
     "tests/testthat/helper-numerical-baseline.R",
@@ -133,10 +138,14 @@
     "tests/testthat/test-baseline-process-isolation.R",
     "tests/testthat/test-benchmark-correctness-gate.R",
     "tests/testthat/test-benchmark-harness.R",
+    "tests/testthat/test-closure-swaps.R",
     "tests/testthat/test-compatibility-helpers.R",
     "tests/testthat/test-compatibility-manifest.R",
+    "tests/testthat/test-diagnostics-sampling.R",
     "tests/testthat/test-documented-workflow.R",
+    "tests/testthat/test-elimination-gc.R",
     "tests/testthat/test-formula-processing.R",
+    "tests/testthat/test-gtap.R",
     "tests/testthat/test-gtap12a-reference-preflight.R",
     "tests/testthat/test-identity-migration.R",
     "tests/testthat/test-installed-benchmark-execution.R",
@@ -147,6 +156,7 @@
     "tests/testthat/test-name-availability.R",
     "tests/testthat/test-name-identity-records.R",
     "tests/testthat/test-native-portability.R",
+    "tests/testthat/test-native-safety-and-tiling.R",
     "tests/testthat/test-numerical-baseline.R",
     "tests/testthat/test-phase02-original-gate.R",
     "tests/testthat/test-phase03-identity-reseal.R",
@@ -165,10 +175,12 @@
     "tests/testthat/test-scaled-residuals.R",
     "tests/testthat/test-serialization-bugfix-review.R",
     "tests/testthat/test-serialization-leaf-types.R",
+    "tests/testthat/test-simulation-correctness.R",
     "tests/testthat/test-source-tool-mode.R",
     "tests/testthat/test-sparse-core.R",
     "tests/testthat/test-sparse-cpp-cache.R",
     "tests/testthat/test-sparse-lu-cpp.R",
+    "tests/testthat/test-sparse-scenarios.R",
     "tests/testthat/test-sparse-schur-cpp.R",
     "tests/testthat/test-sparse-schur-openmp.R",
     "tests/testthat/test-suite-sparse-unsupported.R",
@@ -209,12 +221,16 @@
     "tools/release/prepare-release.cjs",
     "tools/release/prepare-release.test.cjs",
     "tools/seal_phase03_identity.R",
+    "tools/source_review.R",
     "vignettes/architecture.Rmd",
     "vignettes/backend-selection.Rmd",
+    "vignettes/closure-swaps.Rmd",
     "vignettes/contributing.Rmd",
     "vignettes/diagnostics-memory-budgeting.Rmd",
     "vignettes/external-full-scale-benchmarking.Rmd",
     "vignettes/first-simulation.Rmd",
+    "vignettes/gtap-quota.Rmd",
+    "vignettes/gtap-scenarios.Rmd",
     "vignettes/helpers.R",
     "vignettes/legacy-to-sparse.Rmd"
   ],
@@ -1960,6 +1976,14 @@
       "reason": "Development benchmark scratch/prototype; not part of the supported public runner"
     },
     {
+      "path": "benchmarks/GTAP-AUDIT.md",
+      "reason": "Development audit results and internal review findings"
+    },
+    {
+      "path": "benchmarks/GTAP-SCENARIOS.md",
+      "reason": "Internal GTAP scenario benchmarks and reproduction notes"
+    },
+    {
       "path": "benchmarks/GTAP12A_CPP_RESULTS.md",
       "reason": "Raw benchmark measurements, solutions, repair evidence, or internal optimization notes"
     },
@@ -1968,12 +1992,32 @@
       "reason": "Raw benchmark measurements, solutions, repair evidence, or internal optimization notes"
     },
     {
+      "path": "benchmarks/benchmark_gtap_operations.R",
+      "reason": "Development benchmark for GTAP solver and assembly operations"
+    },
+    {
+      "path": "benchmarks/benchmark_optimization.R",
+      "reason": "Development benchmark for native solver kernels"
+    },
+    {
       "path": "benchmarks/benchmark_repairs.R",
       "reason": "Raw benchmark measurements, solutions, repair evidence, or internal optimization notes"
     },
     {
+      "path": "benchmarks/check_gtap_operations.R",
+      "reason": "Development performance and correctness checks for GTAP benchmarks"
+    },
+    {
       "path": "benchmarks/check_repair_tests.R",
       "reason": "Raw benchmark measurements, solutions, repair evidence, or internal optimization notes"
+    },
+    {
+      "path": "benchmarks/compare_builds.R",
+      "reason": "Private cross-version timing worker"
+    },
+    {
+      "path": "benchmarks/compare_builds.py",
+      "reason": "Private cross-version timing coordinator"
     },
     {
       "path": "benchmarks/compare_repair_gtap.R",
@@ -2016,8 +2060,28 @@
       "reason": "Development benchmark scratch/prototype; not part of the supported public runner"
     },
     {
+      "path": "benchmarks/test_compare_builds.py",
+      "reason": "Private cross-version benchmark validation"
+    },
+    {
+      "path": "benchmarks/validate_closure_swaps.R",
+      "reason": "Development stress test against a dense solver"
+    },
+    {
+      "path": "benchmarks/validate_gtap_backends.R",
+      "reason": "Development comparison using an external GTAP model"
+    },
+    {
+      "path": "benchmarks/validate_gtap_scenarios.R",
+      "reason": "Development checks for local GTAP databases"
+    },
+    {
       "path": "docs/migration/PHASE03-EVIDENCE-LIFECYCLE.md",
       "reason": "Repository-only historical evidence lifecycle record"
+    },
+    {
+      "path": "docs/provenance/ADDITION-REVIEW.csv",
+      "reason": "Private provenance review and proposal inputs"
     },
     {
       "path": "docs/provenance/ATTRIBUTION.md",
@@ -2048,6 +2112,14 @@
       "reason": "Private canonical rights, attribution, and source-evidence records"
     },
     {
+      "path": "docs/provenance/RECONCILIATION.md",
+      "reason": "Private provenance review and proposal inputs"
+    },
+    {
+      "path": "docs/provenance/REVIEW-BASE.dcf",
+      "reason": "Private provenance review and proposal inputs"
+    },
+    {
       "path": "docs/provenance/RIGHTS.md",
       "reason": "Private canonical rights, attribution, and source-evidence records"
     },
@@ -2062,6 +2134,10 @@
     {
       "path": "docs/release/BENCHMARK-EVIDENCE.md",
       "reason": "Private release proposal, authorization, readiness, and evidence record"
+    },
+    {
+      "path": "docs/release/IDENTITY-CHANGES.csv",
+      "reason": "Private current-source comparison against the historical migration inventory"
     },
     {
       "path": "docs/release/LICENSE-DECISION.md",
@@ -2118,6 +2194,10 @@
     {
       "path": "specs/cleanroom/README.md",
       "reason": "Internal development/cleanroom planning, not a public package artifact"
+    },
+    {
+      "path": "tools/release/propose-provenance.R",
+      "reason": "Private provenance review and proposal inputs"
     },
     {
       "path": ".planning/phases/07-github-and-r-universe-release/07-BLOCKER-REPAIR.md",

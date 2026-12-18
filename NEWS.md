@@ -1,5 +1,31 @@
 # GEModelR 0.1.0 (development)
 
+## Numerical checks and GTAP validation
+
+- Tiny shocks use the same relative residual test as large shocks. Both
+  engines reject unresolved small pivots. Legacy now factors with Matrix.
+- Invalid coordinates and numerical controls fail before replacing state.
+  Nonzero shocks require labels. Detailed iterative diagnostics can be
+  checkpointed. Export preserves regional names on legacy savings vectors.
+- The optional GTAP helpers check scenario inputs, screen small closure
+  designs and compare forward quantities and updated tariff rates.
+
+## Closure and GTAP scenarios
+
+- Both engines support indexed `swapClosure()`. Use whole-variable names in
+  `setClosure()`. A checkpoint with active swaps uses schema version 2.
+- `model$gtap()` provides a GTAP v7 closure, seven accounting checks, tariff
+  scenarios, results and a reloadable database. The quota guide shows how
+  to estimate a tariff equivalent.
+- Matrix selects LU order 2 for two measured ranges of medium GTAP layouts.
+  Diagnostics explain the selected order. Memory estimates include retry
+  storage and structured solves recheck the budget after elimination.
+- Both runtimes share parsed statements. Canonical batches of at least
+  32 coordinates use vectorized lookup. Multistep solves keep the latest
+  detailed solver result and preserve the residual history.
+  Explicit LU orders still take precedence. Reusing sparse emission
+  positions is opt-in.
+
 ## Initial public-validation candidate
 
 - Local release preparation proposes `v0.1.0` as an annotated unsigned tag and a

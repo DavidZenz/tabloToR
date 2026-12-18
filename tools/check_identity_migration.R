@@ -1133,6 +1133,46 @@ identity_validate_historical_allowlist = function(value, root, registry) {
   )
 }
 
+# Keep the migration scan at its original revision. The current source has
+# a finite set of line moves, a README edit and one removed temporary prefix.
+# The separate source manifest covers this comparison and the scanner.
+identity_apply_current_changes = function(historical, changes) {
+  key = function(x) paste(x$path, x$category, sep = "\r")
+  fields = c("path", "category", "prior_count", "prior_digest",
+             "current_count", "current_digest")
+  if (!identical(names(changes), fields) || !nrow(changes) || anyNA(changes) ||
+      anyDuplicated(key(changes))) identity_abort("IDENTITY_CHANGES_INVALID")
+  ids = match(key(changes), key(historical))
+  if (anyNA(ids) || any(changes$category == "immutable-historical-evidence") ||
+      !identical(historical$expected_count[ids], changes$prior_count) ||
+      !identical(historical$literal_or_line_digest[ids], changes$prior_digest) ||
+      any(changes$current_digest == changes$prior_digest) ||
+      any(!grepl("^[0-9a-f]{64}$", changes$current_digest)) ||
+      any(!grepl("^[1-9][0-9]*$", changes$current_count)) ||
+      any(as.numeric(changes$current_count) > as.numeric(changes$prior_count))) {
+    identity_abort("IDENTITY_CHANGES_MISMATCH")
+  }
+  historical$expected_count[ids] = changes$current_count
+  historical$literal_or_line_digest[ids] = changes$current_digest
+  historical
+}
+
+identity_current_allowlist = function(root, historical) {
+  path = file.path(root, "docs/release/IDENTITY-CHANGES.csv")
+  # Historical checkouts without a comparison still require an exact match.
+  if (!file.exists(path)) return(historical)
+  if (nzchar(Sys.readlink(path)) ||
+      !identical(identity_hash_file(identity_historical_allowlist_path(root)),
+                 "48525c0d70630ba2011220db967bb19e674f1e80973bc06b9cab0e79e4370333") ||
+      !identical(identity_hash_file(path),
+                 "8b1dd769385a5f5d84ab0be2bde8a4006b88103b247e85475929c7fb98046e13")) {
+    identity_abort("IDENTITY_CHANGES_DIGEST")
+  }
+  changes = read.csv(path, colClasses = "character", check.names = FALSE,
+                     stringsAsFactors = FALSE, na.strings = NULL)
+  identity_apply_current_changes(historical, changes)
+}
+
 identity_check_occurrences = function(
     mode = "tracked-source", root = identity_repository_root(),
     allowlist_path = identity_historical_allowlist_path(root)) {
@@ -1146,6 +1186,8 @@ identity_check_occurrences = function(
     )
   }
   allowlist = identity_read_historical_allowlist(allowlist_path)
+  # Explicit paths (including the original migration seal) always stand alone.
+  if (missing(allowlist_path)) allowlist = identity_current_allowlist(root, allowlist)
   identity_validate_occurrence_allowlist(
     allowlist, root = root, mode = mode
   )

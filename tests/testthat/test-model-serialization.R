@@ -1,3 +1,31 @@
+test_that("both FGMRES backends retain checkpointable detailed histories", {
+  partition = function(index, state) list(stages = list(NULL),
+    external = sparse_external_block_partition(index, state))
+  withr::local_options(list(GEModelR.sparse.schur_cpp_threads = 1L))
+  file = withr::local_tempfile(fileext = ".rds")
+  for (backend in c("StructuredSchurFGMRES", "StructuredSchurFGMRESCpp")) {
+    model = make_cpp_structured_model()
+    with_mocked_bindings(
+      model$solveModel(iter = 1L, steps = 1L, engine = "sparse", postsim = FALSE,
+        diagnostics = TRUE, output = "compact", backend = backend),
+      sparse_gtap_elimination_partition = partition, .package = "GEModelR")
+    details = model$lastDiagnostics$solver_diagnostics$reduced_diagnostics
+    expect_identical(anyDuplicated(names(details)), 0L)
+    history = details$reduced_residual_history
+    expect_named(history, c("iteration", "estimated_relative",
+                            "true_absolute", "true_relative", "restart"))
+    expect_false(is.object(history))
+    expect_equal(nrow(as.data.frame(history)), details$reduced_iterations + 1L)
+    model$saveState(file)
+    restored = GEModel$new()
+    restored$loadState(file)
+    expect_identical(restored$lastDiagnostics, model$lastDiagnostics)
+    expect_identical(restored$solution, model$solution)
+  }
+  expect_error(.serialization_validate_portable(data.frame(x = 1)), "non-portable")
+  expect_error(.serialization_validate_portable(list(x = 1, x = 1)), "duplicate")
+})
+
 test_that("saveState writes exact current GEModelR package lineage", {
   registry = .serialization_package_lineage_registry()
   expect_identical(nrow(registry), 1L)
@@ -163,6 +191,7 @@ test_that("migration source gate narrows only reviewed serialization source", {
   testthat::skip_if_not(file.exists(tool_path), "source-tree gate unavailable")
   tool = new.env(parent = globalenv())
   sys.source(tool_path, envir = tool)
+  root = reviewedSource()
   map = tool$phase02_load_identity_map(root = root)
   protected = tool$phase02_protected_numerical_source_files()
   expect_identical(
