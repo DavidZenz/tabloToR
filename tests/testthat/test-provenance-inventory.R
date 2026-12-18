@@ -351,6 +351,7 @@ test_that("regeneration preserves review evidence and flags changed hashes", {
   root <- provenance_fixture()
   on.exit(unlink(root, recursive = TRUE), add = TRUE)
   inventory <- tool$provenance_collect_sources(root, include_git = FALSE)
+  inventory = inventory[order(inventory$symbol != "alpha"), ]
   existing <- tool$provenance_build_ledger(inventory)
   existing$classification <- "new-independent"
   existing$copyright_holder <- "Fixture Author"
@@ -359,18 +360,32 @@ test_that("regeneration preserves review evidence and flags changed hashes", {
   existing$reviewer <- "Fixture Reviewer"
   existing$review_date <- "2026-08-25"
   existing$status <- "reviewed-provisional"
-  existing$notes <- "review-owned note"
+  existing$notes[existing$symbol != "@generated"] <- "review-owned note"
 
   changed <- inventory
   changed$expression_hash[[1L]] <- paste0("changed-", changed$expression_hash[[1L]])
   regenerated <- tool$provenance_build_ledger(changed, existing)
-  expect_identical(regenerated$reviewer, existing$reviewer)
-  expect_identical(regenerated$review_date, existing$review_date)
+  expect_identical(regenerated[-1L, ], existing[-1L, ])
+  expect_identical(regenerated$reviewer[[1L]], "")
+  expect_identical(regenerated$review_date[[1L]], "")
   expect_identical(regenerated$classification, existing$classification)
-  expect_identical(regenerated$evidence, existing$evidence)
-  expect_identical(regenerated$notes, existing$notes)
+  expect_match(regenerated$evidence[[1L]], existing$expression_hash[[1L]], fixed = TRUE)
+  expect_false(identical(regenerated$notes[[1L]], existing$notes[[1L]]))
   expect_identical(regenerated$status[[1L]], "hash-changed-review-required")
   expect_true(all(regenerated$status[-1L] == "reviewed-provisional"))
+
+  existing$classification[1] = "inherited-identical"
+  existing$upstream_commit[1] = "earlier"
+  existing$first_local_commit[1] = "reviewed-trace"
+  migrated = tool$provenance_build_ledger(changed, existing)
+  expect_identical(migrated$classification[1], "inherited-modified")
+  expect_identical(migrated$upstream_commit[1], "earlier")
+  expect_identical(migrated$first_local_commit[1], "reviewed-trace")
+  expect_identical(migrated$license_basis[1], "")
+  expect_identical(migrated$copyright_holder[1], "")
+  expect_error(tool$provenance_validate_review_fields(migrated), "PROVENANCE_ROW_BLOCKING")
+  expect_error(tool$provenance_build_ledger(changed, rbind(existing, existing[1, ])),
+               "PROVENANCE_DUPLICATE_KEY")
 })
 
 
@@ -529,6 +544,23 @@ test_that("review fields reject arbitrary states impossible dates and mismatches
   )
 })
 
+
+test_that("generated wrapper evidence excludes installed mirror annotations", {
+  root = provenance_fixture()
+  on.exit(unlink(root, recursive = TRUE), add = TRUE)
+  tool = provenance_load_tool()
+  inventory = tool$provenance_collect_sources(root, include_git = FALSE)
+  dir.create(file.path(root, "inst/cpp"), recursive = TRUE)
+  expect_true(file.copy(file.path(root, "src/kernel.cpp"), file.path(root, "inst/cpp")))
+  mirror = tool$provenance_collect_sources(root, include_git = FALSE)
+  expect_true(any(mirror$path == "inst/cpp/kernel.cpp"))
+  expect_identical(mirror$generated_from[mirror$symbol == "@generated"],
+                   inventory$generated_from[inventory$symbol == "@generated"])
+  src = file.path(root, "src/kernel.cpp")
+  writeLines(readLines(src)[-1], src)
+  reindexed = tool$provenance_collect_sources(root, include_git = FALSE)
+  expect_true(all(reindexed$generated_from[reindexed$symbol == "@generated"] == ""))
+})
 
 test_that("installed native mirror keys use the current package identity", {
   tool <- provenance_load_tool()

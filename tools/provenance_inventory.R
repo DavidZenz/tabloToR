@@ -503,7 +503,9 @@ provenance_native_rows <- function(path, relative) {
 
 provenance_rcpp_generators <- function(inventory, root) {
   candidates <- inventory[
-    inventory$language == "C/C++" & !inventory$symbol %in% c("@file", "@generated"),
+    # compileAttributes reads package sources, not installed mirrors.
+    dirname(inventory$path) == "src" & inventory$language == "C/C++" &
+      !inventory$symbol %in% c("@file", "@generated"),
     , drop = FALSE
   ]
   if (!nrow(candidates)) return(character())
@@ -519,7 +521,7 @@ provenance_rcpp_generators <- function(inventory, root) {
       keys <- c(keys, paste(candidates$path[[id]], candidates$symbol[[id]], sep = "::"))
     }
   }
-  sort(unique(keys))
+  sort(unique(keys), method = "radix")
 }
 
 
@@ -594,6 +596,31 @@ provenance_add_git_evidence <- function(inventory, root, include_git) {
   inventory
 }
 
+provenance_file_rows = function(path, relative) {
+  line_count = max(1L, length(readLines(path, warn = FALSE)))
+  extracted <- if (grepl("\\.R$", relative, ignore.case = TRUE)) {
+    provenance_r_rows(path, relative)
+  } else {
+    provenance_native_rows(path, relative)
+  }
+  if (is.null(extracted) || !nrow(extracted)) {
+    language <- if (grepl("\\.R$", relative, ignore.case = TRUE)) "R" else "C/C++"
+    extracted <- data.frame(
+      path = relative,
+      symbol = "@file",
+      language = language,
+      line_start = 1L,
+      line_end = as.integer(line_count),
+      expression_hash = provenance_hash_text(
+        paste(readLines(path, warn = FALSE), collapse = "\n")
+      ),
+      generated_from = "",
+      stringsAsFactors = FALSE
+    )
+  }
+  extracted
+}
+
 provenance_collect_sources <- function(root = ".", include_git = TRUE) {
   root <- normalizePath(root, winslash = "/", mustWork = TRUE)
   files <- provenance_source_files(root)
@@ -603,31 +630,11 @@ provenance_collect_sources <- function(root = ".", include_git = TRUE) {
   generated <- character()
   for (path in files) {
     relative <- provenance_relative_path(path, root)
-    line_count <- max(1L, length(readLines(path, warn = FALSE)))
     if (relative %in% generated_paths) {
       generated <- c(generated, relative)
       next
     }
-    extracted <- if (grepl("\\.R$", relative, ignore.case = TRUE)) {
-      provenance_r_rows(path, relative)
-    } else {
-      provenance_native_rows(path, relative)
-    }
-    if (is.null(extracted) || !nrow(extracted)) {
-      language <- if (grepl("\\.R$", relative, ignore.case = TRUE)) "R" else "C/C++"
-      extracted <- data.frame(
-        path = relative,
-        symbol = "@file",
-        language = language,
-        line_start = 1L,
-        line_end = as.integer(line_count),
-        expression_hash = provenance_hash_text(
-          paste(readLines(path, warn = FALSE), collapse = "\n")
-        ),
-        generated_from = "",
-        stringsAsFactors = FALSE
-      )
-    }
+    extracted <- provenance_file_rows(path, relative)
     rows[[length(rows) + 1L]] <- extracted
   }
   inventory <- if (length(rows)) do.call(rbind, rows) else data.frame(
@@ -689,6 +696,11 @@ provenance_validate_keys <- function(actual, expected) {
   TRUE
 }
 
+provenance_generators_match = function(notes, generators) {
+  expected = paste0("generated-from:", generators)
+  !is.na(notes) & (notes == expected | startsWith(notes, paste0(expected, "; ")))
+}
+
 provenance_build_ledger <- function(inventory, existing = NULL) {
   ledger <- data.frame(
     path = inventory$path,
@@ -721,18 +733,46 @@ provenance_build_ledger <- function(inventory, existing = NULL) {
   }
   new_keys <- provenance_key_frame(ledger)
   old_keys <- provenance_key_frame(existing)
+  if (anyDuplicated(new_keys) || anyDuplicated(old_keys)) {
+    provenance_abort("PROVENANCE_DUPLICATE_KEY")
+  }
   match_id <- match(new_keys, old_keys)
   preserve <- c(
     "classification", "upstream_repository", "upstream_commit", "upstream_path",
-    "contributors", "copyright_holder", "license_basis", "evidence", "reviewer",
-    "review_date", "status", "notes"
+    "first_local_commit", "contributors", "copyright_holder", "license_basis",
+    "evidence", "reviewer", "review_date", "status", "notes"
   )
   found <- !is.na(match_id)
   for (column in preserve) {
     ledger[[column]][found] <- existing[[column]][match_id[found]]
   }
   changed <- found & ledger$expression_hash != existing$expression_hash[match_id]
+  # A previous decision only covers the expression that was reviewed.
+  # Keep the older evidence in the input ledger, including the original trace.
+  changed <- changed | (found & ledger$language != existing$language[match_id])
+  generator_change = found & ledger$symbol == "@generated" &
+    !provenance_generators_match(ledger$notes, inventory$generated_from)
+  metadata_only = generator_change & !changed
+  changed <- changed | generator_change
+  inherited <- changed & ledger$classification == "inherited-identical"
+  ledger$classification[inherited] <- "inherited-modified"
+  ledger$reviewer[changed] <- ""
+  ledger$review_date[changed] <- ""
   ledger$status[changed] <- "hash-changed-review-required"
+  ledger$status[metadata_only] = "metadata-review-required"
+  ledger$evidence[changed] <- sprintf(
+    "source-lines:%d-%d; previous-expression:%s",
+    inventory$line_start[changed], inventory$line_end[changed],
+    existing$expression_hash[match_id[changed]]
+  )
+  ledger$notes[changed] <- "Prior attribution and rights basis require confirmation."
+  generated <- ledger$symbol == "@generated"
+  ledger$notes[changed & generated] <- paste0(
+    "generated-from:", inventory$generated_from[changed & generated]
+  )
+  # Upstream-only terms cannot describe local modifications.
+  ledger$license_basis[inherited] <- ""
+  ledger$copyright_holder[inherited] <- ""
   ledger
 }
 
