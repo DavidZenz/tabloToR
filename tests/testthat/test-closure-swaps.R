@@ -1,3 +1,21 @@
+test_that("a missing shock label cannot silently change the scenario", {
+  for (engine in c("sparse", "legacy")) {
+    m = make_three_region_model(engine)
+    m$setShocks(c("tax[south]" = 2))
+    before = m$explicitShocks
+    for (bad in c("", "  ", NA_character_)) {
+      expect_error(
+        m$setShocks(setNames(c(1, 4), c("tax[north]", bad))),
+        "coordinate label"
+      )
+      expect_identical(m$explicitShocks, before)
+      expect_error(m$swapClosure("tax[south]", "q[south]"), "nonzero")
+    }
+    m$setShocks(setNames(c(1, 0, NA), c("tax[north]", NA_character_, "")))
+    expect_identical(m$explicitShocks$labels, "tax[north]")
+  }
+})
+
 test_that("both engines support partial closures and restore swapped state", {
   for (engine in c("sparse", "legacy")) {
     m = make_three_region_model(engine)
@@ -347,4 +365,45 @@ test_that("a mixed closure keeps ordinary and percentage units across substeps",
     stock = c(100 + quantity(44), 230, 300 + 2 * quantity(-80))
     expect_equal(as.numeric(m$data$stock), stock, tolerance = 1e-10)
   }
+})
+
+test_that("a finite legacy candidate must satisfy the original equations", {
+  A = Matrix::sparseMatrix(i = 1:2, j = 1:2, x = c(1, 2))
+  for (scale in c(1, 1e-12)) {
+    rhs = c(1, 2) * scale
+    expect_silent(.legacy_check_solution(A, c(1, 1) * scale, rhs))
+    expect_error(.legacy_check_solution(A, c(1, 2) * scale, rhs), "residual")
+  }
+  expect_silent(.legacy_check_solution(A, c(0, 0), c(0, 0)))
+  expect_error(.legacy_check_solution(A, c(0, 1), c(0, 0)), "residual")
+})
+
+test_that("legacy residual rejection precedes updates and preserves a prior solve", {
+  m = make_three_region_model("legacy")
+  m$setShocks(c("tax[north]" = 1))
+  m$solveModel(iter = 1, steps = 1, engine = "legacy")
+  m$setShocks(NULL)
+  m$swapClosure("tax[north]", "q[north]")
+  m$setShocks(c("q[north]" = 2))
+  state = function() list(m$data, m$solution, m$explicitShocks, m$.closureSwaps)
+  before = state()
+  validate = .legacy_check_solution
+  for (details in c(FALSE, TRUE)) {
+    err = tryCatch(testthat::with_mocked_bindings(
+      m$solveModel(iter = 1, steps = 1, engine = "legacy",
+                   diagnostics = details),
+      .legacy_check_solution = function(A, solution, rhs) {
+        validate(A, as.numeric(solution) + 1, rhs)
+      },
+      .package = "GEModelR"
+    ), error = identity)
+    expect_s3_class(err, "GEModelR_numerical_error")
+    expect_identical(err$requested_engine, "legacy")
+    expect_identical(err$failure_phase, "candidate-acceptance")
+    expect_false(err$accepted_numerical_state)
+    expect_identical(m$lastDiagnostics$status, "numerical_failed")
+    expect_identical(state(), before)
+  }
+  m$solveModel(iter = 1, steps = 1, engine = "legacy")
+  expect_equal(as.numeric(m$data$q["north"]), 2)
 })

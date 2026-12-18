@@ -189,9 +189,7 @@
         )
       }
       .identity_guard_old_options("tabloToR.sparse.lu_order")
-      lu_order = suppressWarnings(as.integer(getOption(
-        "GEModelR.sparse.lu_order", 3L
-      ))[1L])
+      lu_order = .sparse_integer_control(getOption("GEModelR.sparse.lu_order", 3L))
       if (is.na(lu_order) || lu_order < 0L || lu_order > 3L) {
         stop(sprintf(
           "Requested backend '%s' cannot run: GEModelR.sparse.lu_order must be an integer from 0 to 3. Remediation: set a supported ordering.",
@@ -1120,7 +1118,10 @@ sparse_normalize_shocks = function(shocks) {
   if (length(labels) != length(values)) {
     stop("Shock labels and values must have the same length", call. = FALSE)
   }
-  keep = !is.na(values) & values != 0 & !is.na(labels) & nzchar(labels)
+  keep = !is.na(values) & values != 0
+  if (any(keep & (is.na(labels) | !nzchar(trimws(labels))))) {
+    stop("Every nonzero shock must have a coordinate label", call. = FALSE)
+  }
   labels = labels[keep]
   values = values[keep]
   if (!length(labels)) {
@@ -1181,15 +1182,29 @@ sparse_set_shocks_state = function(model, shocks) {
   invisible(model)
 }
 
+# Validate user controls before integer conversion. Truncation can turn
+# a negative fraction into natural ordering or misreport the selected solver.
+.sparse_integer_control = function(x) {
+  if (!is.numeric(x) || length(x) != 1L || !is.null(dim(x)) ||
+      !is.finite(x) || x < 0 || x > .Machine$integer.max || x != floor(x)) {
+    return(NA_integer_)
+  }
+  as.integer(x)
+}
+
 sparse_set_memory_budget_state = function(model, bytes) {
-  if (is.null(bytes) || !length(bytes) || is.na(bytes)) {
+  # Retain the existing NULL, empty numeric and NA reset conventions.
+  clear = is.null(bytes) || identical(bytes, NA) ||
+    (is.numeric(bytes) && is.null(dim(bytes)) && (!length(bytes) ||
+      (length(bytes) == 1L && is.na(bytes) && !is.nan(bytes))))
+  if (clear) {
     model$memoryBudget = numeric()
   } else {
-    bytes = as.numeric(bytes)[1L]
-    if (!is.finite(bytes) || bytes <= 0) {
+    if (!is.numeric(bytes) || length(bytes) != 1L || !is.null(dim(bytes)) ||
+        !is.finite(bytes) || bytes <= 0) {
       stop("Memory budget must be a positive number of bytes", call. = FALSE)
     }
-    model$memoryBudget = bytes
+    model$memoryBudget = as.numeric(bytes)
   }
   invisible(model)
 }
@@ -2406,7 +2421,7 @@ sparse_as_sparsem_csr = function(A) {
 # systems. Explicit controls and other layouts retain their own defaults.
 .sparse_matrix_order = function(index, nnz, reduction) {
   override = getOption("GEModelR.sparse.lu_order")
-  if (!is.null(override)) return(override)
+  if (!is.null(override)) return(.sparse_integer_control(override))
   n = index$endogenous_count
   if (!isTRUE(getOption("GEModelR.sparse.auto_order", TRUE)) ||
       reduction == "off" || length(index$swaps) ||
@@ -2443,7 +2458,7 @@ solve_sparse_system = function(A, rhs, backend = "Matrix",
     lu_order = if (is.null(matrix_order)) {
       getOption("GEModelR.sparse.lu_order", 3L)
     } else matrix_order
-    lu_order = suppressWarnings(as.integer(lu_order)[1L])
+    lu_order = .sparse_integer_control(lu_order)
     if (is.na(lu_order) || lu_order < 0L || lu_order > 3L) {
       stop("GEModelR.sparse.lu_order must be an integer from 0 to 3",
            call. = FALSE)
@@ -2471,7 +2486,7 @@ solve_sparse_system = function(A, rhs, backend = "Matrix",
         ), call. = FALSE)
       }
     )
-    reduced_solution = as.numeric(Matrix::solve(factor, reduced$rhs))
+    reduced_solution = .pivot_checked_solution(reduced$A, reduced$rhs, factor, lu_order)
   } else if (backend == "SuiteSparse") {
     reduced_solution = sparse_suite_sparse_solver(
       reduced$A, reduced$rhs
@@ -3716,9 +3731,7 @@ sparse_solve_one_step = function(state, model, index, shocks, backend,
   )
   if (identical(backend, "Matrix")) {
     .identity_guard_old_options("tabloToR.sparse.lu_order")
-    lu_order = suppressWarnings(as.integer(
-      getOption("GEModelR.sparse.lu_order", 3L)
-    )[1L])
+    lu_order = .sparse_integer_control(getOption("GEModelR.sparse.lu_order", 3L))
     if (is.na(lu_order) || lu_order < 0L || lu_order > 3L) {
       .gemodelr_abort_validation(
         "GEModelR.sparse.lu_order must be an integer from 0 to 3",
@@ -3787,7 +3800,7 @@ sparse_solve_one_step = function(state, model, index, shocks, backend,
   budget = memory_budget
   if (is.null(budget) || !length(budget)) budget = model$memoryBudget
   if (!is.null(budget) && length(budget) &&
-      (!is.numeric(budget) || length(budget) != 1L ||
+      (!is.numeric(budget) || length(budget) != 1L || !is.null(dim(budget)) ||
        is.na(budget) || !is.finite(budget) || budget <= 0)) {
     .gemodelr_abort_validation(
       "Memory budget must be a positive finite number of bytes",

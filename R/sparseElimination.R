@@ -287,7 +287,7 @@ sparse_btf_solve = function(A, rhs, lu_order = 3L) {
       columns = column_start:column_end
       local = permuted[rows, columns, drop = FALSE]
       factor = tryCatch(
-        Matrix::lu(Matrix::drop0(local), order = lu_order),
+        .checked_block_lu(local, lu_order),
         error = function(error) error
       )
       if (inherits(factor, "error")) {

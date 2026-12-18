@@ -178,3 +178,34 @@ test_that("cached equation layouts reevaluate changing guards on every solve", {
   expect_equal(run(FALSE, TRUE), reference)
   expect_equal(run(TRUE, TRUE), reference)
 })
+
+test_that("invalid budgets cannot silently clear the current guard", {
+  m = make_three_region_model()
+  m$setMemoryBudget(1)
+  for (x in list(NaN, Inf, 0, -1, TRUE, "1", c(1, 2), 1+1i, factor("20"))) {
+    expect_error(m$setMemoryBudget(x), "positive")
+    expect_identical(m$memoryBudget, 1)
+  }
+  expect_error(solve_three_region_once(m), "above the configured")
+  for (x in list(NULL, NA, NA_real_, NA_integer_, numeric())) {
+    m$setMemoryBudget(1)
+    m$setMemoryBudget(x)
+    expect_length(m$memoryBudget, 0L)
+  }
+})
+
+test_that("invalid LU orders and thread counts fail before truncation", {
+  m = make_three_region_model()
+  withr::local_options(GEModelR.sparse.lu_order = NULL)
+  for (x in list(2.9, -0.9, c(2, 1), TRUE, "2", NaN, Inf, 1+1i, matrix(2))) {
+    options(GEModelR.sparse.lu_order = x)
+    expect_error(solve_three_region_once(m), "integer from 0 to 3")
+    expect_error(.sparse_schur_cpp_require_impl(threads = x), "thread count")
+    expect_length(m$solution, 0L)
+  }
+  for (x in 0:3) {
+    options(GEModelR.sparse.lu_order = as.numeric(x))
+    solve_three_region_once(m)
+    expect_equal(m$lastDiagnostics$capability_evidence$lu_order, x)
+  }
+})

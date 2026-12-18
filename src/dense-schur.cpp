@@ -80,6 +80,21 @@ SEXP GEModelR_dense_lu_factor(Rcpp::NumericMatrix matrix) {
     }
     Rcpp::stop("Dense LU factorization rejected argument %d", -info);
   }
+  // dgetrf reports exact zeros only. Screen the scaled block before
+  // transferring ownership, including solves with an all-zero RHS.
+  double scale = 0.0;
+  double smallest = R_PosInf;
+  for (const double value : matrix) scale = std::max(scale, std::abs(value));
+  for (int j = 0; j < factor->n; ++j) {
+    const double pivot = std::abs(factor->factor[
+      static_cast<std::size_t>(j) * (factor->n + 1)]);
+    if (!std::isfinite(pivot)) Rcpp::stop("Non-finite dense LU pivot");
+    scale = std::max(scale, pivot);
+    smallest = std::min(smallest, pivot);
+  }
+  if (scale == 0.0 || smallest / scale < 1e-12) {
+    Rcpp::stop("Singular or ill-conditioned dense block. Check closure rank and units.");
+  }
   R_SetExternalPtrAddr(pointer, factor.release());
   return pointer;
 }

@@ -221,6 +221,29 @@ test_that("both engines reject constant-only and nonlinear equation terms", {
   }
 })
 
+test_that("legacy rejects dependent equations even with a compatible target", {
+  # The third equation is the sum of the first two. Elimination in
+  # floating point can leave a tiny nonzero final pivot.
+  lines = c(
+    sprintf("variable (change) %s;", c("x", "y", "z", "a", "b", "c1")),
+    "equation first 5 * x + 4 * y + 8 * z = a;",
+    "equation second x + 3 * y + 8 * z = b;",
+    "equation third 6 * x + 7 * y + 16 * z = c1;"
+  )
+  closure = c("a", "b", "c1")
+  for (target in list(c(0, 0, 0), c(5, 1, 6), c(5, 1, 7))) {
+    model = load_from_tablo(lines, closure, engine = "legacy")
+    model$setShocks(setNames(target, paste0(closure, "[]")))
+    before = list(model$data, model$solution, model$explicitShocks)
+    err = tryCatch(suppressMessages(model$solveModel(
+      iter = 1L, steps = 1L, engine = "legacy", postsim = FALSE
+    )), error = identity)
+    expect_s3_class(err, "GEModelR_numerical_error")
+    expect_false(err$accepted_numerical_state)
+    expect_identical(list(model$data, model$solution, model$explicitShocks), before)
+  }
+})
+
 test_that("zero right-hand sides still require a nonsingular closure", {
   variables = c("variable (change) a;", "variable (change) b;",
                 "variable (change) x;", "variable (change) y;")
@@ -2015,4 +2038,70 @@ test_that("a singleton indexed variable keeps its shock coordinate", {
     suppressMessages(model$solveModel(iter = 1L, steps = 1L, engine = engine))
     expect_equal(model$solution, c('x["west"]' = -6))
   }
+})
+
+test_that("a column permutation cannot admit a dependent system with a small residual", {
+  lines = c(
+    sprintf("variable (change) %s;", c("x", "y", "z", "a", "b", "c1")),
+    "equation first 4 * x + 8 * y + 5 * z = a;",
+    "equation second 3 * x + 8 * y + z = b;",
+    "equation third 7 * x + 16 * y + 6 * z = c1;"
+  )
+  for (engine in c("sparse", "legacy")) {
+    m = load_from_tablo(lines, c("x", "y", "z"), engine)
+    m$swapClosure(c("x[]", "y[]", "z[]"), c("a[]", "b[]", "c1[]"))
+    for (delta in c(0, 1e-8)) {
+      m$setShocks(c("a[]" = 35, "b[]" = 22, "c1[]" = 57 + delta))
+      before = list(m$data, m$solution, m$explicitShocks)
+      err = tryCatch(suppressMessages(m$solveModel(
+        iter = 1L, steps = 1L, engine = engine, postsim = FALSE
+      )), error = identity)
+      expect_s3_class(err, "GEModelR_numerical_error")
+      expect_identical(list(m$data, m$solution, m$explicitShocks), before)
+    }
+  }
+})
+
+test_that("extreme choices of units can be rescaled without weakening the pivot check", {
+  A = Matrix::sparseMatrix(i = c(1L,2L,1L,2L), j = c(1L,1L,2L,2L),
+                           x = c(1,1,2,3))
+  for (k in c(1e-18, 1e18)) {
+    units = Matrix::Diagonal(x = c(1, k))
+    row = units %*% A
+    col = A %*% units
+    expect_equal(.pivot_checked_solution(row, c(3, 5*k), Matrix::lu(row)), c(-1, 2))
+    ans = .pivot_checked_solution(col, c(3, 5), Matrix::lu(col))
+    expect_equal(ans * c(1, k), c(-1, 2))
+  }
+})
+
+test_that("a change of column units cannot hide a tiny final pivot", {
+  A = Matrix::Matrix(matrix(c(4, 8, 5, 3, 8, 1, 7, 16, 6), nrow = 3L,
+                              byrow = TRUE), sparse = TRUE)
+  for (scale in c(1, 2^20, 2^50)) {
+    scaled = A %*% Matrix::Diagonal(x = c(1, 1, scale))
+    expect_error(.pivot_checked_solution(scaled, c(35, 22, 57 + 1e-8), Matrix::lu(scaled)))
+  }
+})
+
+test_that("a change of units preserves the solution of an anchored price network", {
+  # Connected cycle, with an added level constraint on the first price.
+  n = 8L
+  weights = c(9, 3, 5, 6, 8, 24, 3, 7)
+  nextNode = c(2:n, 1L)
+  edges = Matrix::sparseMatrix(i = seq_len(n), j = nextNode, x = weights)
+  edges = edges + Matrix::t(edges)
+  A = Matrix::Diagonal(x = Matrix::rowSums(edges)) - edges
+  A[1, 1] = A[1, 1] + 1
+  price = seq_len(n) - 5
+  rows = 2^c(19, -25, -2, 4, -26, 8, -9, 34)
+  columns = 2^c(-34, 20, -23, -12, 31, 32, -19, 17)
+  B = Matrix::Diagonal(x = rows) %*% A %*% Matrix::Diagonal(x = columns)
+  rhs = as.numeric(A %*% price) * rows
+  before = as.matrix(B)
+  for (ord in 1:3) {
+    y = .pivot_checked_solution(B, rhs, Matrix::lu(B, order = ord), ord)
+    expect_equal(y * columns, price, tolerance = 1e-8)
+  }
+  expect_identical(as.matrix(B), before)
 })

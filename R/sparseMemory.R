@@ -3,9 +3,44 @@
   "StructuredSchurFGMRES", "StructuredSchurFGMRESCpp"
 )
 
+.sparse_validate_controls = function(backend) {
+  limit = getOption("GEModelR.sparse.structured_residual_tolerance", 2e-7)
+  if (!is.numeric(limit) || length(limit) != 1L || !is.null(dim(limit)) ||
+      !is.finite(limit) || limit < 0 || limit > 2e-7) {
+    stop("GEModelR.sparse.structured_residual_tolerance must be between 0 and 2e-7",
+         call. = FALSE)
+  }
+  if (backend == "Matrix" || startsWith(backend, "StructuredSchur")) {
+    order = .sparse_integer_control(getOption("GEModelR.sparse.lu_order", 3L))
+    if (is.na(order) || order > 3L) {
+      stop("GEModelR.sparse.lu_order must be an integer from 0 to 3", call. = FALSE)
+    }
+  }
+  if (startsWith(backend, "StructuredSchurFGMRES")) {
+    controls = c("panel_size", "region_batch_size", "restart", "max_iterations",
+                 "true_residual_frequency", "validation_chunk_size", "refinement_iterations")
+    if (backend == "StructuredSchurFGMRESCpp") controls = c(controls, "cpp_threads")
+    for (field in controls) {
+      key = paste0("GEModelR.sparse.schur_", field)
+      value = .sparse_integer_control(getOption(key, 1L))
+      if (is.na(value) || (value == 0L && field != "refinement_iterations") ||
+          (field == "restart" && value == .Machine$integer.max)) {
+        stop(key, " must be a supported scalar integer", call. = FALSE)
+      }
+    }
+    tol = getOption("GEModelR.sparse.schur_tolerance", 2e-7)
+    if (!is.numeric(tol) || length(tol) != 1L || !is.null(dim(tol)) ||
+        !is.finite(tol) || tol <= 0) {
+      stop("GEModelR.sparse.schur_tolerance must be a positive finite number", call. = FALSE)
+    }
+  }
+  invisible(NULL)
+}
+
 # Share partition construction and accounting between the public estimate
 # and the budget check. An estimate never assembles or factors the system.
 .sparse_memory_preflight = function(model, index, state, budget, postsim, backend) {
+  .sparse_validate_controls(backend)
   partition = NULL
   if (backend %in% c("StructuredSchur", "StructuredSchurFGMRES",
                      "StructuredSchurFGMRESCpp")) {
@@ -41,13 +76,13 @@ sparse_schur_memory = function(partition, backend) {
   regional = counts[external$commodity_count + seq_len(external$region_count)]
   # Every swapped pair may survive local elimination and become global.
   global = as.double(counts[external$global_group + 1L]) + length(partition$swap_columns)
-  panel = as.double(getOption("GEModelR.sparse.schur_panel_size", 64L))
+  panel = .sparse_integer_control(getOption("GEModelR.sparse.schur_panel_size", 64L))
   threads = if (backend == "StructuredSchurFGMRESCpp")
-    as.double(getOption("GEModelR.sparse.schur_cpp_threads", 1L)) else 1
-  restart = as.double(getOption("GEModelR.sparse.schur_restart", 80L))
+    .sparse_integer_control(getOption("GEModelR.sparse.schur_cpp_threads", 1L)) else 1
+  restart = .sparse_integer_control(getOption("GEModelR.sparse.schur_restart", 80L))
   if (any(!is.finite(c(panel, threads, restart))) ||
       any(c(panel, threads, restart) < 1)) {
-    stop("Schur workspace options must be positive finite values", call. = FALSE)
+    stop("Schur workspace options must be positive finite integers", call. = FALSE)
   }
   list(
     dense_matrix_bytes = 8 * (sum(as.double(regional)^2) + global^2),

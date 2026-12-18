@@ -47,7 +47,7 @@
 )
 
 .sparse_schur_cpp_require_impl = function(expected_abi = 1L, threads = 1L) {
-  threads = suppressWarnings(as.integer(threads)[1L])
+  threads = .sparse_integer_control(threads)
   fail = function(cause, remediation = paste(
       "reinstall or rebuild GEModelR so the native library and generated",
       "Rcpp wrappers match the package sources")) {
@@ -176,9 +176,7 @@
         "reload the model's sparse structures before selecting this backend"
       )
     }
-    lu_order = suppressWarnings(as.integer(getOption(
-      "GEModelR.sparse.lu_order", 3L
-    ))[1L])
+    lu_order = .sparse_integer_control(getOption("GEModelR.sparse.lu_order", 3L))
     if (is.na(lu_order) || lu_order < 0L || lu_order > 3L) {
       .sparse_backend_unavailable(
         requested_backend,
@@ -481,13 +479,11 @@ sparse_exact_schur_solve_factor = function(factor, rhs, name = "block") {
            call. = FALSE)
     }
   }
-  lu_order = suppressWarnings(as.integer(lu_order)[1L])
-  region_batch_size = suppressWarnings(as.integer(region_batch_size)[1L])
-  panel_size = suppressWarnings(as.integer(panel_size)[1L])
+  lu_order = .sparse_integer_control(lu_order)
+  region_batch_size = .sparse_integer_control(region_batch_size)
+  panel_size = .sparse_integer_control(panel_size)
   .identity_guard_old_options("tabloToR.sparse.schur_cpp_threads")
-  threads = suppressWarnings(as.integer(getOption(
-    "GEModelR.sparse.schur_cpp_threads", 1L
-  ))[1L])
+  threads = .sparse_integer_control(getOption("GEModelR.sparse.schur_cpp_threads", 1L))
   if (is.na(lu_order) || lu_order < 0L || lu_order > 3L ||
       is.na(region_batch_size) || region_batch_size < 1L ||
       is.na(panel_size) || panel_size < 1L || is.na(threads) || threads < 1L) {
@@ -529,7 +525,7 @@ sparse_exact_schur_solve_factor = function(factor, rhs, name = "block") {
     )
     tryCatch(
       {
-        factor = .GEModelR_sparse_lu_solve(Matrix::lu(block, order = lu_order), NULL)
+        factor = .GEModelR_sparse_lu_solve(.checked_block_lu(block, lu_order), NULL)
         .sparse_schur_cpp_runtime$live_sparse_factors[[
           length(.sparse_schur_cpp_runtime$live_sparse_factors) + 1L
         ]] = factor

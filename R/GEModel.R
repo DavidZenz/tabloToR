@@ -6,6 +6,24 @@
 #   solve the model (for the given coefficients)
 #   update data (execute all updates/formulas always)
 
+.legacy_check_solution = function(A, solution, rhs) {
+  # Check the residual relative to the actual right-hand side, including
+  # tiny shocks. A unit absolute floor can hide an incompatible target.
+  lhs = as.numeric(A %*% as.numeric(solution))
+  rhs = as.numeric(rhs)
+  if (length(lhs) != length(rhs) || any(!is.finite(solution))) {
+    stop("Invalid legacy candidate solution", call. = FALSE)
+  }
+  residual = sparse_relative_l2(lhs - rhs, rhs, absolute_floor = 0)
+  if (!is.finite(residual) || residual > 2e-7) {
+    stop(sprintf(
+      "Legacy candidate relative residual %.3e exceeds tolerance %.3e",
+      residual, 2e-7
+    ), call. = FALSE)
+  }
+  invisible(NULL)
+}
+
 .gemodelr_condition = function(primary_class, message, fields = list()) {
   if (!is.character(primary_class) || length(primary_class) != 1L ||
       is.na(primary_class) || !grepl("^GEModelR_", primary_class)) {
@@ -442,7 +460,7 @@ GEModel = setRefClass(
     },
     setShocks = function(shocks) {
       normalized = sparse_normalize_shocks(shocks)
-      if (identical(loadedEngine, "legacy") &&
+      if (isTRUE(loadedEngine %in% c("legacy", "sparse")) &&
           length(normalized$labels)) {
         tryCatch(
           .closure_coordinates(normalized$labels, .closure_index(.self)),
@@ -664,8 +682,28 @@ GEModel = setRefClass(
       #
       # iterationSolution =c(solutionExtra,solutionReduced) [colnames(bigMatrix)]
 
-      iterationSolution=SparseM::solve(bigMatrix,exoVector,sparse=T,tol=1e-40)
-
+      # Check the LU factorization even for a consistent or zero
+      # right-hand side. Then check the residual in the original units.
+      phase = "factorization"
+      iterationSolution = tryCatch({
+        factor = Matrix::lu(bigMatrix)
+        candidate = .pivot_checked_solution(bigMatrix, exoVector, factor)
+        names(candidate) = colnames(bigMatrix)
+        phase = "candidate-acceptance"
+        .legacy_check_solution(bigMatrix, candidate, exoVector)
+        candidate
+      }, error = function(error) {
+        stop(.gemodelr_solve_condition(
+          error, "legacy", lastDiagnostics$requested_backend,
+          primary_class = "GEModelR_numerical_error",
+          failure_phase = phase,
+          accepted_numerical_state = FALSE,
+          retryable_postsim = FALSE,
+          remediation = list(
+            action = "Check the closure for dependent constraints and review equation scaling"
+          )
+        ))
+      })
       return(iterationSolution)
     },
     solveModel = function(iter = 3, steps = c(1,3),
