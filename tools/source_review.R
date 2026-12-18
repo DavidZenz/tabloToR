@@ -34,6 +34,7 @@ sourceReviewFiles = function(root) {
             walk("tests/testthat/fixtures"), walk("inst/migration"),
             "inst/tools/refresh_phase02_baselines.R", "tools/source_review.R",
             "tools/check_serialization_bugfix.R", "tools/check_identity_migration.R",
+            "tools/check_workflow_identity_policy.R",
             "tools/check_release_gates.R", "tools/provenance_inventory.R",
             "docs/release/public-source.json", "docs/release/IDENTITY-CHANGES.csv",
             "tools/release/propose-provenance.R",

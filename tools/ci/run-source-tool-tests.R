@@ -38,7 +38,8 @@ runSourceToolTests = function(args = commandArgs(trailingOnly = TRUE)) {
     "tests/testthat/helper-gtap12a-reference-preflight.R",
     "tools/check_serialization_bugfix.R", "tools/provenance_inventory.R",
     "tools/release/propose-provenance.R", "tools/source_review.R",
-    "tools/check_identity_migration.R", "docs/release/IDENTITY-CHANGES.csv")
+    "tools/check_identity_migration.R", "tools/check_workflow_identity_policy.R",
+    "docs/release/IDENTITY-CHANGES.csv")
   missing = required[!file.exists(file.path(root, required))]
   if (length(missing)) {
     stop(paste("Incomplete source-tool checkout:", paste(missing, collapse = ", ")),
