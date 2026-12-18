@@ -1,3 +1,6 @@
 # Retained hosted/CRAN evidence is checked by exact byte digests on every OS.
 .planning/phases/05-portable-native-build-and-ci/hosted-evidence/** -text
 .planning/phases/05-portable-native-build-and-ci/matrix-candidate-evidence.csv -text
+# Preserve both sides of the byte-exact current identity comparison.
+inst/migration/old-identity-allowlist.csv -text
+docs/release/IDENTITY-CHANGES.csv -text

@@ -769,6 +769,50 @@ test_that("file review rejects missing, malformed and contextual diff hunks", {
                    list(prior = 1:2, current = integer()))
 })
 
+test_that("current identity comparisons preserve the exact historical evidence", {
+  root = dirname(dirname(provenance_script_path()))
+  tool = new.env(parent = globalenv())
+  sys.source(file.path(root, "tools/check_identity_migration.R"), envir = tool)
+  path = tool$identity_historical_allowlist_path(root)
+  prior = tool$identity_read_historical_allowlist(path)
+  changes = read.csv(file.path(root, "docs/release/IDENTITY-CHANGES.csv"),
+                     colClasses = "character", stringsAsFactors = FALSE)
+  expected = tool$identity_apply_current_changes(prior, changes)
+  expect_identical(tool$identity_current_allowlist(root, prior), expected)
+  expect_identical(prior, tool$identity_read_historical_allowlist(path))
+  expect_identical(prior$file_digest, expected$file_digest)
+  expect_identical(sum(as.integer(prior$expected_count)) -
+                     sum(as.integer(expected$expected_count)), 1L)
+  expect_error(tool$identity_apply_current_changes(prior, rbind(changes, changes[1L, ])),
+               "IDENTITY_CHANGES_INVALID")
+  for (field in c("path", "category", "prior_count", "prior_digest", "current_digest")) {
+    bad = changes
+    bad[[field]][1L] = "unexpected"
+    expect_error(tool$identity_apply_current_changes(prior, bad), "IDENTITY_CHANGES_MISMATCH")
+  }
+  bad = changes
+  bad$current_count[1L] = "999"
+  expect_error(tool$identity_apply_current_changes(prior, bad), "IDENTITY_CHANGES_MISMATCH")
+  immutable = which(prior$category == "immutable-historical-evidence")[1L]
+  bad = changes[1L, ]
+  bad[1L, 1:4] = prior[immutable, c("path", "category", "expected_count", "literal_or_line_digest")]
+  expect_error(tool$identity_apply_current_changes(prior, bad), "IDENTITY_CHANGES_MISMATCH")
+  fixture = tempfile("identity-comparison-")
+  on.exit(unlink(fixture, recursive = TRUE), add = TRUE)
+  dir.create(file.path(fixture, "docs/release"), recursive = TRUE)
+  dir.create(file.path(fixture, "inst/migration"), recursive = TRUE)
+  expect_true(file.copy(path, tool$identity_historical_allowlist_path(fixture)))
+  changes$current_digest[1L] = strrep("0", 64L)
+  write.csv(changes, file.path(fixture, "docs/release/IDENTITY-CHANGES.csv"),
+            row.names = FALSE)
+  expect_error(tool$identity_current_allowlist(fixture, prior), "IDENTITY_CHANGES_DIGEST")
+  # Explicit historical comparisons must still fail on different source bytes.
+  expect_error(tool$identity_check_occurrences(root = root, allowlist_path = path),
+               "UNEXPECTED_OLD_IDENTITY_DRIFT")
+  # Exercise the scanner including active-owner detection on the development tree.
+  expect_true(tool$identity_check_occurrences(root = root)$clean)
+})
+
 test_that("installed native mirror keys use the current package identity", {
   tool <- provenance_load_tool()
   predecessor <- paste0("tablo", "ToR_")

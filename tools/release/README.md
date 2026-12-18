@@ -308,6 +308,20 @@ the symbol and review-field checks pass. It reports byte comparison and
 history separately and requires both independent review records below.
 The source verifier additionally runs the identity and serializer checks.
 
+The tracked-source identity check compares against the historical occurrence
+inventory plus `docs/release/IDENTITY-CHANGES.csv`. The comparison covers
+15 line moves, a README link rewrite and the removal of one temporary-file
+prefix in the serializer. The scanner pins both input digests. It rejects new
+keys, category changes, increases in occurrence counts and edits to immutable
+evidence. The original migration check continues to use its original inventory.
+
+To inspect future drift, run `tools/seal_phase03_identity.R --propose-exact-rows`
+with `--output` pointing to a new private CSV outside the checkout. Compare each
+row to the original inventory and inspect the corresponding source lines.
+Keep the historical records intact. Recheck both digests and regenerate the
+source manifest after a technical comparison changes. This check grants no
+source, serialization or release approval.
+
 Review the provenance keys and expressions, identity occurrences, serializer
 delta and predecessor behavior before recording a decision. The verifier
 expects the reviewed CSV under `docs/release/` and two independent single-row

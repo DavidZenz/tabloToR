@@ -2136,6 +2136,10 @@
       "reason": "Private release proposal, authorization, readiness, and evidence record"
     },
     {
+      "path": "docs/release/IDENTITY-CHANGES.csv",
+      "reason": "Private current-source comparison against the historical migration inventory"
+    },
+    {
       "path": "docs/release/LICENSE-DECISION.md",
       "reason": "Private release proposal, authorization, readiness, and evidence record"
     },
