@@ -88,7 +88,8 @@ sourceReviewStatus = function(root) {
         is.na(as.Date(record$Date, "%Y-%m-%d")) ||
         as.Date(record$Date) > Sys.Date()) return("SOURCE_REVIEW_INVALID")
     if (record$State == "pending") return("SOURCE_REVIEW_PENDING")
-    if (record$State != "approved") return("SOURCE_REVIEW_INVALID")
+    if (record$State != "approved" || tolower(trimws(record$Reviewer)) %in%
+        c("pending", "unknown", "none", "tbd", "n/a")) return("SOURCE_REVIEW_INVALID")
   }
   "reviewed"
 }

@@ -319,6 +319,10 @@ test_that("current source review covers all code and rejects drift", {
     ), paths[i + 1L])
   }
   expect_identical(tool$sourceReviewStatus(root), "reviewed")
+  record = readLines(paths[3])
+  writeLines(sub("^Reviewer: .*", "Reviewer: pending", record), paths[3])
+  expect_identical(tool$sourceReviewStatus(root), "SOURCE_REVIEW_INVALID")
+  writeLines(record, paths[3])
   cat("Reviewer: conflicting\n", file = paths[3], append = TRUE)
   expect_identical(tool$sourceReviewStatus(root), "SOURCE_REVIEW_INVALID")
 })
@@ -1934,6 +1938,17 @@ test_that("synthetic clean-room fixtures never mutate canonical release evidence
   on.exit(unlink(fixture, recursive = TRUE), add = TRUE)
   writeCompleteIntegratedCleanroomFixture(fixture)
   expect_true(evaluateReleaseGate(fixture)$release_ready)
+  verifier = file.path(fixture, "tools/source_review.R")
+  expect_true(file.copy(file.path(releaseGateProjectRoot(), "tools/source_review.R"),
+                        verifier, overwrite = TRUE))
+  pending = releaseGateEnvironment$release_gate_evaluate(fixture)
+  expect_false(pending$release_ready)
+  expect_identical(pending$repository_state, "blocked")
+  expect_identical(pending$reason_codes, "SOURCE_REVIEW_PENDING")
+  writeLines("malformed", file.path(fixture, "docs/release/SOURCE-REVIEW.dcf"))
+  invalid = releaseGateEnvironment$release_gate_evaluate(fixture)
+  expect_false(invalid$release_ready)
+  expect_identical(invalid$reason_codes, "SOURCE_REVIEW_INVALID")
   expect_identical(tools::md5sum(paths), before)
 })
 

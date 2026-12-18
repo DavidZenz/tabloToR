@@ -121,9 +121,10 @@ reviewedSource = local({
     sha = revisions[[record]]
     if (!is.null(cache[[sha]])) return(cache[[sha]])
     source = normalizePath(testthat::test_path("..", ".."), mustWork = TRUE)
-    testthat::skip_if_not(file.exists(file.path(source, ".git")) &&
-      file.exists(file.path(source, "docs/provenance/PROVENANCE.csv")),
-      "Historical checks require development Git history")
+    available = file.exists(file.path(source, ".git")) &&
+      system2("git", shQuote(c("-C", source, "cat-file", "-e", paste0(sha, "^{commit}"))),
+              stdout = FALSE, stderr = FALSE) == 0L
+    testthat::skip_if_not(available, "Historical checks require development Git history")
     target = tempfile("reviewed-source-")
     git = function(...) {
       result = suppressWarnings(system2("git", shQuote(c(...)), stdout = TRUE,
