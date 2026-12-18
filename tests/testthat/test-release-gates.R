@@ -2144,6 +2144,49 @@ test_that("origin checks bind rights, upstream expressions and Git paths", {
   expect_identical(evaluateReleaseGate(root)$reason_codes, "PROVENANCE_ORIGIN_MISMATCH")
 })
 
+test_that("a matching ledger and review cannot cite an earlier file or a later edit", {
+  root = tempfile("review-first-key-")
+  on.exit(unlink(root, recursive = TRUE), add = TRUE)
+  writeCompleteIntegratedFixture(root)
+  tool = loadProvenanceFixtureTool(file.path(root, "tools/provenance_inventory.R"))
+  path = file.path(root, "docs/provenance/PROVENANCE.csv")
+  prior = tool$provenance_read_csv(path)
+  target = "R/sparseSolver.R"
+  earlier = tool$provenance_review_base(root)
+  commit = function(code) {
+    cat(code, "\n", file = file.path(root, target), append = TRUE)
+    fixtureGit(root, "add", target)
+    fixtureGit(root, "commit", "-q", "-m", "update fixture")
+    fixtureGit(root, "rev-parse", "HEAD")
+  }
+  intro = commit("new_helper = function(value) value")
+  later = commit("# same definition, later commit")
+  inventory = tool$provenance_collect_sources(root, include_git = FALSE)
+  new = prior[prior$path == target, , drop = FALSE]
+  new$symbol = "new_helper"
+  new$expression_hash = inventory$expression_hash[inventory$symbol == new$symbol]
+  new$first_local_commit = intro
+  ledger = rbind(prior, new)
+  expected = inventory[c("path", "symbol")]
+  write.csv(expected, file.path(root, "docs/provenance/EXPECTED-KEYS.csv"), row.names = FALSE)
+  validate = function(x) {
+    rewriteIntegratedLedger(root, x, withReview = TRUE)
+    expect_true(tool$provenance_validate_history(root, x, inventory))
+    tool$provenance_validate_ledger(x, expected, inventory, root)
+  }
+  expect_true(validate(ledger))
+  for (wrong in c(earlier, later)) {
+    bad = ledger
+    bad$first_local_commit[bad$symbol == new$symbol] = wrong
+    expect_error(validate(bad), "PROVENANCE_FIRST_COMMIT_MISMATCH")
+    expect_identical(evaluateReleaseGate(root)$reason_codes,
+                     "PROVENANCE_FIRST_COMMIT_MISMATCH")
+  }
+  bad = ledger
+  bad$first_local_commit[bad$symbol == "sparse_solve_model"] = intro
+  expect_error(validate(bad), "PROVENANCE_FIRST_COMMIT_MISMATCH")
+})
+
 test_that("history binds every field of both records without changing the CSV schema", {
   root = tempfile("review-records-")
   on.exit(unlink(root, recursive = TRUE), add = TRUE)

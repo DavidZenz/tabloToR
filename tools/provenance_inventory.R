@@ -802,6 +802,76 @@ provenance_blob = function(root, revision, path, destination) {
   if (status != 0L) provenance_abort("PROVENANCE_GIT_EVIDENCE_MISSING", path)
 }
 
+# Inspect definitions at each revision. A path or a line trace alone can
+# predate a method, a renamed native export or an extracted helper.
+provenance_first_keys = function(root, rows, revisions) {
+  result = rep("", nrow(rows))
+  if (!length(result)) return(result)
+  fail = function() provenance_abort("PROVENANCE_GIT_EVIDENCE_MISSING")
+  if (!identical(provenance_git_lines(root, c("rev-parse", "--is-shallow-repository")),
+                 "false")) fail()
+  log = provenance_git_lines(root, c(
+    "log", "--reverse", "--topo-order", "--full-history", "-m", "--no-renames",
+    "--format=@%H", "--name-only", "--diff-filter=AMT", revisions,
+    "--", "R", "src", "inst/cpp"
+  ))
+  # Walk the whole range once and parse a file only until all its keys resolve.
+  pending = split(seq_len(nrow(rows)), rows$path)
+  tmp = tempfile()
+  on.exit(unlink(tmp))
+  revision = ""
+  for (path in log) {
+    if (startsWith(path, "@")) {
+      revision = substring(path, 2L)
+      next
+    }
+    if (!nzchar(path)) next
+    ids = pending[[path]]
+    if (!length(ids)) next
+    provenance_blob(root, revision, path, tmp)
+    symbols = if (path %in% c("R/RcppExports.R", "src/RcppExports.cpp")) {
+      "@generated"
+    } else provenance_file_rows(tmp, path)$symbol
+    hit = rows$symbol[ids] %in% symbols
+    result[ids[hit]] = revision
+    pending[[path]] = ids[!hit]
+  }
+  if (any(!nzchar(result))) fail()
+  result
+}
+
+provenance_first_commits = function(root, ledger, prior, base) {
+  added = !provenance_key_frame(ledger) %in% provenance_key_frame(prior)
+  result = character(nrow(ledger))
+  result[added] = provenance_first_keys(root, ledger[added, , drop = FALSE],
+                                        paste0(base, "..HEAD"))
+  result[!added] = provenance_first_keys(root, ledger[!added, , drop = FALSE], base)
+  result
+}
+
+provenance_validate_first_commits = function(root, ledger) {
+  if (file.exists(file.path(root, "docs/provenance/REVIEW-BASE.dcf"))) {
+    base = provenance_review_base(root)
+    tmp = tempfile()
+    on.exit(unlink(tmp))
+    provenance_blob(root, base, "docs/provenance/PROVENANCE.csv", tmp)
+    prior = provenance_read_csv(tmp, provenance_columns)
+    # The frozen input itself used line traces. Never silently carry those
+    # traces forward into a revised ledger as first appearances.
+    if (identical(ledger, prior)) return(invisible(TRUE))
+    first = provenance_first_commits(root, ledger, prior, base)
+  } else {
+    first = provenance_first_keys(root, ledger, "HEAD")
+  }
+  wrong = which(ledger$first_local_commit != first)
+  if (length(wrong)) {
+    i = wrong[1L]
+    provenance_abort("PROVENANCE_FIRST_COMMIT_MISMATCH",
+                     paste(provenance_key_frame(ledger)[i], "expected", first[i]))
+  }
+  invisible(TRUE)
+}
+
 provenance_validate_origins = function(root, ledger) {
   commits = ledger$first_local_commit
   ancestors = provenance_git_lines(root, c("rev-list", "HEAD"))
@@ -817,7 +887,7 @@ provenance_validate_origins = function(root, ledger) {
   # Third-party terms are recorded separately. Only inherited entries
   # are covered by the repository and revision in the upstream decision.
   inherited = ledger[startsWith(ledger$classification, "inherited-"), , drop = FALSE]
-  if (!nrow(inherited)) return(invisible(TRUE))
+  if (!nrow(inherited)) return(provenance_validate_first_commits(root, ledger))
   rights = readLines(file.path(root, "docs/provenance/RIGHTS.md"), warn = FALSE)
   field = function(name) {
     hit = rights[startsWith(rights, paste0(name, ": "))]
@@ -862,7 +932,7 @@ provenance_validate_origins = function(root, ledger) {
       }
     }
   }
-  invisible(TRUE)
+  provenance_validate_first_commits(root, ledger)
 }
 
 provenance_history_columns = c(
