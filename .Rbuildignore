@@ -28,7 +28,7 @@
 ^specs$
 ^inst/migration/old-identity-allowlist\.csv$
 ^inst/tools$
-^tests/testthat/test-(attribution-contract|release-gates)\.R$
+^tests/testthat/test-(attribution-contract|provenance-inventory|release-gates)\.R$
 ^tools$
 ^rcpp-solver-acceleration-plan\.md$
 ^src/[^/]*\.(o|so|dll|a|dylib)$

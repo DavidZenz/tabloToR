@@ -150,10 +150,12 @@ rtk proxy Rscript --vanilla tools/ci/run-source-tool-tests.R /path/to/selected-s
 
 For a projected public repository, add `--public-source`. That mode requires a
 Git history without private planning/release/provenance paths and runs the public
-license, build-contract, and name-check groups. Development mode retains the two
-historical/preflight groups and the canonical private identity-record checks.
-Both modes additionally require the source-mode
-isolation regressions and use the same installed namespace.
+license, build-contract, and name-check groups. Development mode covers
+historical baselines, benchmark preflight, identity records and provenance
+inventory. The inventory tests need full development history and private
+review tools. They stay in the source checkout and are excluded from the
+package archive. Both modes also run the source-mode isolation regressions
+against the installed namespace.
 
 Use the same supported dependency library as qualification (via `R_LIBS` when
 needed). This runner requires all selected groups to execute with zero skips,
