@@ -1650,7 +1650,7 @@ writeIntegratedAttributionEvidence = function(root, ledger, blockers) {
   history = tool$provenance_history_rows(ledger[FALSE, ], ledger, inventory)
   history$disposition = "accepted"
   write.csv(history, reviewPath, row.names = FALSE)
-  fixtureGit(root, "add", "docs/provenance")
+  stageIntegratedProvenance(root)
   fixtureGit(root, "commit", "--quiet", "-m", "synthetic reviewed ledger")
   writeLines(paste("Revision:", fixtureGit(root, "rev-parse", "HEAD")),
              file.path(root, "docs/provenance/REVIEW-BASE.dcf"))
@@ -1693,6 +1693,25 @@ writeIntegratedAttributionEvidence = function(root, ledger, blockers) {
     keys = keys, david_keys = davidKeys, maros_keys = marosKeys
   ))
 }
+
+stageIntegratedProvenance = function(root) {
+  # Synthetic repositories need the same byte-preserving rule as the checkout.
+  writeLines("docs/provenance/*.csv -text", file.path(root, ".gitattributes"))
+  fixtureGit(root, "add", ".gitattributes", "docs/provenance")
+}
+
+test_that("Git preserves provenance CSV bytes with automatic newline conversion", {
+  root = tempfile("provenance-crlf-")
+  dir.create(file.path(root, "docs/provenance"), recursive = TRUE)
+  on.exit(unlink(root, recursive = TRUE), add = TRUE)
+  fixtureGit(root, "init", "--quiet")
+  fixtureGit(root, "config", "core.autocrlf", "true")
+  path = "docs/provenance/INVENTORY-REVIEW.csv"
+  writeBin(charToRaw("key,change\r\nsample,added\r\n"), file.path(root, path))
+  stageIntegratedProvenance(root)
+  expect_identical(fixtureGit(root, "rev-parse", paste0(":", path)),
+                   fixtureGit(root, "hash-object", "--no-filters", path))
+})
 
 writeIntegratedDestinations = function(root, evidence) {
   evidenceText = paste(evidence$keys, collapse = "; ")

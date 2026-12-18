@@ -4,3 +4,5 @@
 # Preserve both sides of the byte-exact current identity comparison.
 inst/migration/old-identity-allowlist.csv -text
 docs/release/IDENTITY-CHANGES.csv -text
+# Keep byte-bound provenance records identical to their committed blobs.
+docs/provenance/*.csv -text
