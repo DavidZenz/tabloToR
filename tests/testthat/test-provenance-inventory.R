@@ -491,6 +491,70 @@ test_that("check mode validates without rewriting the independent oracle", {
   expect_identical(after, before)
 })
 
+test_that("private proposals preserve predecessors and separate Git traces from decisions", {
+  script = provenance_repository_path("tools/release/propose-provenance.R")
+  testthat::skip_if_not(file.exists(script), "Private development workflow")
+  tool = new.env(parent = globalenv())
+  sys.source(provenance_script_path(), envir = tool)
+  sys.source(script, envir = tool)
+  sys.source(provenance_repository_path("inst/tools/refresh_phase02_baselines.R"), envir = tool)
+  root = provenance_fixture()
+  out = tempfile("provenance-proposal-")
+  on.exit(unlink(c(root, out), recursive = TRUE), add = TRUE)
+  inventory = tool$provenance_collect_sources(root, include_git = FALSE)
+  old = inventory[which(inventory$path == "R/model.R")[1:3], ]
+  old$path = "R/tabloToStatements.R"
+  old$symbol = c("cleanLine", "fileToLines", "retained")
+  prior = provenance_reviewed_ledger(tool, old)
+  prior$classification = "inherited-identical"
+  prior$upstream_repository = "upstream"
+  prior$upstream_path = old$path
+  prior$upstream_commit = "baseline"
+  prior$status = "reviewed-cleared"
+  current = old[c(1, 3), ]
+  current$symbol[1] = "fileToStatements"
+  current$first_local_commit[1] = "older-line-trace"
+  candidate = tool$proposalLedger(current, prior, "introduction")
+  changes = tool$proposalChanges(prior, candidate, current)
+  expect_equal(sum(changes$change == "removed"), 2)
+  expect_identical(candidate$classification[1], "inherited-modified")
+  expect_identical(candidate$upstream_commit[1], "baseline")
+  expect_identical(candidate$first_local_commit[1], "introduction")
+  expect_identical(changes$git_line_trace[changes$change == "added"], "older-line-trace")
+  expect_identical(candidate$contributors[1], "")
+  corrected = tool$proposalCorrectTraces(candidate, prior, current,
+                                         c("introduction", "first-key"))
+  expect_identical(corrected$status[2], "metadata-review-required")
+  expect_identical(corrected$reviewer[2], "")
+  expect_identical(corrected$review_date[2], "")
+  expect_identical(corrected$expression_hash, candidate$expression_hash)
+  expect_match(corrected$evidence[2], "prior-trace:.*first-key:first-key")
+  expect_identical(corrected$first_local_commit, c("introduction", "first-key"))
+  local = current
+  local$symbol[1] = "localAddition"
+  reviewed = data.frame(key = tool$provenance_key_frame(local)[1],
+    expression_hash = local$expression_hash[1], introduction = "introduction",
+    proposal = "new-independent", scope = "local", basis = "Reviewed source")
+  propose = function() tool$proposalLedger(local, prior, "introduction", reviewed)
+  expect_identical(propose()$classification[1], "new-independent")
+  expect_identical(propose()$status[1], "unreviewed")
+  expect_identical(propose()$reviewer[1], "")
+  reviewed$introduction = "different"
+  expect_identical(propose()$classification[1], "unknown")
+  reviewed$introduction = "introduction"
+  reviewed$expression_hash = "different"
+  expect_identical(propose()$classification[1], "unknown")
+  expect_true(all(changes$decision == "pending"))
+  expect_true(all(changes$reviewer == ""))
+  tables = list(PROVENANCE.csv = candidate, TRANSITION.csv = changes)
+  tool$proposalTables = function() tables
+  expect_output(tool$proposalPacket("--propose", out), "No approvals")
+  expect_error(tool$proposalPacket("--propose", out), "new directory")
+  expect_output(tool$proposalPacket("--verify", out), "Verified")
+  cat("modified", file = file.path(out, "TRANSITION.csv"), append = TRUE)
+  expect_error(tool$proposalPacket("--verify", out), "Proposal mismatch")
+})
+
 test_that("repository extraction records stable Git evidence", {
   tool <- provenance_load_tool()
   root <- dirname(dirname(provenance_script_path()))
@@ -631,6 +695,38 @@ test_that("generated wrapper evidence excludes installed mirror annotations", {
   writeLines(readLines(src)[-1], src)
   reindexed = tool$provenance_collect_sources(root, include_git = FALSE)
   expect_true(all(reindexed$generated_from[reindexed$symbol == "@generated"] == ""))
+})
+
+test_that("a field-only edit gets an independent file decision", {
+  script = provenance_repository_path("tools/release/propose-provenance.R")
+  testthat::skip_if_not(file.exists(script), "Private development workflow")
+  tool = new.env(parent = globalenv())
+  sys.source(provenance_script_path(), envir = tool)
+  sys.source(script, envir = tool)
+  sys.source(provenance_repository_path("inst/tools/refresh_phase02_baselines.R"), envir = tool)
+  root = tempfile("raw-file-delta-")
+  dir.create(file.path(root, "R"), recursive = TRUE)
+  original = setwd(root)
+  on.exit({setwd(original); unlink(root, recursive = TRUE)}, add = TRUE)
+  path = "R/example.R"
+  writeLines(c("model = setRefClass('model',", "  fields = list(closure = 'character'),",
+               "  methods = list(value = function() TRUE))"), path)
+  tool$proposalGit("init", "--quiet")
+  tool$proposalGit("add", "R")
+  tool$proposalGit("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+                   "commit", "-qm", "base")
+  base = tool$proposalGit("rev-parse", "HEAD")
+  before = tool$provenance_collect_sources(".", include_git = FALSE)
+  writeLines(sub("character", "ANY", readLines(path)), path)
+  tool$proposalGit("add", "R")
+  after = tool$provenance_collect_sources(".", include_git = FALSE)
+  expect_identical(before$expression_hash, after$expression_hash)
+  manifest = data.frame(path = path, sha256 = tool$phase02_original_sha256_file(path))
+  delta = tool$proposalFileChanges(base, manifest, after)
+  expect_identical(delta$files$change, "changed")
+  expect_identical(delta$files$decision, "pending")
+  expect_identical(delta$outside$line, c(2L, 2L))
+  expect_identical(delta$outside$side, c("prior", "current"))
 })
 
 test_that("installed native mirror keys use the current package identity", {

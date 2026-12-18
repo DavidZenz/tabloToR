@@ -2080,6 +2080,10 @@
       "reason": "Repository-only historical evidence lifecycle record"
     },
     {
+      "path": "docs/provenance/ADDITION-REVIEW.csv",
+      "reason": "Private provenance review and proposal inputs"
+    },
+    {
       "path": "docs/provenance/ATTRIBUTION.md",
       "reason": "Private canonical rights, attribution, and source-evidence records"
     },
@@ -2106,6 +2110,10 @@
     {
       "path": "docs/provenance/PROVENANCE.csv",
       "reason": "Private canonical rights, attribution, and source-evidence records"
+    },
+    {
+      "path": "docs/provenance/RECONCILIATION.md",
+      "reason": "Private provenance review and proposal inputs"
     },
     {
       "path": "docs/provenance/REVIEW-BASE.dcf",
@@ -2182,6 +2190,10 @@
     {
       "path": "specs/cleanroom/README.md",
       "reason": "Internal development/cleanroom planning, not a public package artifact"
+    },
+    {
+      "path": "tools/release/propose-provenance.R",
+      "reason": "Private provenance review and proposal inputs"
     },
     {
       "path": ".planning/phases/07-github-and-r-universe-release/07-BLOCKER-REPAIR.md",

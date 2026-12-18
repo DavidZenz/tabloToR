@@ -279,6 +279,7 @@ test_that("current source review covers all code and rejects drift", {
   expect_true(all(file.path("R", list.files(file.path(source, "R"),
     pattern = "[.]R$", recursive = TRUE)) %in% files))
   expect_true(all(c("docs/provenance/ATTRIBUTION.md", "docs/provenance/INVENTORY-REVIEW.csv",
+    "docs/provenance/RECONCILIATION.md", "tools/release/propose-provenance.R",
     "vignettes/gtap-quota.Rmd", "vignettes/gtap-scenarios.Rmd",
     "R/modelSerialization.R", "src/sparse-lu.cpp",
     "inst/cpp/sparse-elimination.cpp", "inst/compatibility/matrix-support.dcf") %in% files))

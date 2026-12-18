@@ -193,6 +193,91 @@ The local qualification runner permits thirty minutes for the complete archive
 check and five minutes for each other command. A timeout remains a real command
 failure with its raw evidence retained.
 
+## Provenance proposal
+
+Run the development-only generator from the repository root with full history
+and clean runtime sources, approved ledger, key list and attribution records.
+Choose a new private directory outside the checkout. The command creates it.
+
+```sh
+rtk Rscript --vanilla tools/release/propose-provenance.R --propose /tmp/GEModelR-proposal
+rtk Rscript --vanilla tools/release/propose-provenance.R --verify /tmp/GEModelR-proposal
+```
+
+Verification recomputes the tables, checks each file and rejects extra files.
+Keep decisions in a separate working copy. Review the following files together.
+
+- `REVISIONS.csv` identifies the independently selected ledger base from
+  `docs/provenance/REVIEW-BASE.dcf` and the last commit touching the runtime.
+  `SOURCE-MANIFEST.csv` binds the working files, including tools and the
+  historical ledger. Regenerate it after accepting any changes.
+- `INVENTORY.csv` contains extracted lines, expression hashes and Git traces.
+  The generator and validator examine committed definitions in chronological
+  topological order. Added keys use the first appearance since the pinned
+  ledger revision. Retained keys use the first occurrence through that revision.
+  `KEY-LINEAGE.csv` preserves prior commits and evidence when a trace changes.
+  The original pinned ledger can still be checked in its historical form.
+  A revised ledger must identify the first occurrence of every key.
+- `EXPECTED-KEYS.csv` and `PROVENANCE.csv` are proposals. Changed definitions
+  lose the prior reviewer and date. Their earlier credit remains subject to
+  confirmation. Unknown origins and incomplete terms block validation.
+- `FILE-CHANGES.csv` compares raw runtime file hashes against the Git tree
+  at the review base. `OUTSIDE-SYMBOLS.csv` lists changed lines outside
+  indexed definitions with their prior or current coordinates. Check the
+  full diff even when the symbol queue is empty.
+- `TRANSITION.csv` includes removed keys and metadata-only revisions.
+  `HISTORY-APPEND.csv` is a pending worksheet in the history schema.
+  `LOCATIONS.csv` maps unchanged entries to current lines.
+  `CITATIONS.csv` covers the role evidence in the attribution record.
+
+Inspect the full file diffs alongside the symbol changes. Confirm new origins,
+role evidence, terms, expression changes and removals. After review, append
+the accepted transition to the inventory history and reconcile the independent
+keys, ledger and both checksums in the attribution record. Keep the original
+records in history. Generate a fresh source manifest from the reviewed inputs.
+The proposal command never writes approvals or replaces canonical files.
+
+The history checker reads the prior ledger and exact history bytes at the
+pinned Git revision. Preserve those bytes. Append one accepted row per key
+in the final transition. Match each active row to the final attribution,
+hashes, source lines, status, reviewer and date. Use `metadata-changed` even
+when only generator evidence or a classification changes. A removal keeps
+the old evidence and hash, uses `retired` status, leaves the current lines
+and accepted hash empty and requires a separate reviewer and date. Keep the
+base fixed throughout review. Advance it only after the accepted ledger and
+history have been committed and the next review starts.
+
+Each new history row carries two SHA-256 digests in its evidence field.
+They cover all named ledger fields, including notes, origins and language.
+The missing side of an addition or retirement is marked `-`. The encoding
+uses the prefix `GEModelR-provenance-record-v1` and each field name and
+value in schema order, each prefixed by its decimal UTF-8 byte length and
+a colon. The checker uses openssl or digest. Earlier history stays byte exact.
+
+Regenerate the pending rows whenever the proposed ledger changes. For
+example, run the following in the development root with the approved ledger
+still at the pinned base. Use a private copy of the proposed ledger with
+the review fields completed for each active entry.
+
+```r
+source("tools/provenance_inventory.R")
+prior = provenance_read_csv("docs/provenance/PROVENANCE.csv", provenance_columns)
+candidate = provenance_read_csv("/tmp/GEModelR-reviewed.csv", provenance_columns)
+inventory = provenance_collect_sources(".", include_git = TRUE)
+provenance_validate_inventory(candidate, inventory[c("path", "symbol")], inventory)
+rows = provenance_history_rows(prior, candidate, inventory)
+write.csv(rows, "/tmp/GEModelR-pending-history.csv", row.names = FALSE)
+```
+
+Review the regenerated rows before assigning dispositions. Supply a reviewer
+and date for each retirement. Required fields reject placeholders including
+`NA`, `<NA>` and `N/A` regardless of case or surrounding whitespace. This
+also applies to reviewers for source and serialization approvals.
+
+The addition recommendations are private, scoped to a key, introduction
+commit and expression hash. Unmatched additions remain unclassified.
+See the [source review notes](../../docs/provenance/RECONCILIATION.md).
+
 ## Review changed source privately
 
 Use a clean development checkout with full history. The tests replay the
