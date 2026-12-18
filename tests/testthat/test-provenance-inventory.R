@@ -86,12 +86,15 @@ provenance_native_fixture_rows <- function(tool, lines, line_ending = "\n") {
 provenance_reviewed_ledger <- function(tool, inventory) {
   ledger <- tool$provenance_build_ledger(inventory)
   ledger$classification <- "new-independent"
+  ledger$contributors = "Fixture Author"
   ledger$copyright_holder <- "Fixture Author"
   ledger$license_basis <- "fixture-license"
   ledger$evidence <- "fixture review"
   ledger$reviewer <- "Fixture Reviewer"
   ledger$review_date <- "2026-08-25"
   ledger$status <- "reviewed-provisional"
+  ledger$classification[ledger$symbol == "@generated"] = "generated"
+  ledger$status[ledger$symbol == "@generated"] = "reviewed-generated"
   ledger
 }
 provenance_repository_path <- function(...) {
@@ -393,6 +396,26 @@ test_that("check mode validates without rewriting the independent oracle", {
   tool <- provenance_load_tool()
   root <- provenance_fixture()
   on.exit(unlink(root, recursive = TRUE), add = TRUE)
+  # Use the real raw-file checker on an isolated source fixture.
+  for (dir in c("inst/cpp", "inst/compatibility", "inst/migration", "inst/tools",
+                "tests/testthat/fixtures", "tools", "docs/release")) {
+    dir.create(file.path(root, dir), recursive = TRUE)
+  }
+  for (name in c("tools/source_review.R", "tools/provenance_inventory.R",
+                 "inst/tools/refresh_phase02_baselines.R")) {
+    expect_true(file.copy(provenance_repository_path(name), file.path(root, name)))
+  }
+  sourceTool = new.env(parent = baseenv())
+  sys.source(file.path(root, "tools/source_review.R"), envir = sourceTool)
+  for (name in c("R/GEModel.R", "R/sparseSolver.R", "R/modelSerialization.R",
+                 "R/sparseNumerics.R", "src/sparse-lu.cpp")) {
+    writeLines("# fixture", file.path(root, name))
+  }
+  for (file in file.path(root, sourceTool$sourceReviewFiles(root))) {
+    if (file.exists(file)) next
+    dir.create(dirname(file), recursive = TRUE, showWarnings = FALSE)
+    writeLines("# fixture", file)
+  }
   run_git <- function(arguments) {
     suppressWarnings(system2(
       "/usr/bin/git", c("-C", shQuote(root), arguments),
@@ -430,7 +453,7 @@ test_that("check mode validates without rewriting the independent oracle", {
     "reviewed-generated", "reviewed-provisional"
   )
   directory <- file.path(root, "docs", "provenance")
-  dir.create(directory, recursive = TRUE)
+  dir.create(directory, recursive = TRUE, showWarnings = FALSE)
   expected_path <- file.path(directory, "EXPECTED-KEYS.csv")
   ledger_path <- file.path(directory, "PROVENANCE.csv")
   write.csv(expected, expected_path, row.names = FALSE)
@@ -438,10 +461,32 @@ test_that("check mode validates without rewriting the independent oracle", {
   before <- unname(tools::md5sum(expected_path)[[1L]])
 
   main <- get("provenance_main", envir = tool)
-  expect_message(
-    main(c("--check", paste0("--root=", root))),
-    "provenance_status=reviewed"
-  )
+  args = c("--check", paste0("--root=", root))
+  manifest = file.path(root, "docs/release/SOURCE-MANIFEST.csv")
+  history = tool$provenance_history_rows(ledger[FALSE, ], ledger, inventory)
+  history$disposition = "accepted"
+  write.csv(history, file.path(directory, "INVENTORY-REVIEW.csv"), row.names = FALSE)
+  run_git(c("add", "docs/provenance"))
+  run_git(c("commit", "-q", "-m", "review"))
+  writeLines(paste("Revision:", tool$provenance_git_lines(root, c("rev-parse", "HEAD"))),
+             file.path(directory, "REVIEW-BASE.dcf"))
+  expect_error(main(args), "PROVENANCE_MANIFEST_MISSING")
+  write.csv(sourceTool$sourceReviewManifest(root), manifest, row.names = FALSE)
+  expect_error(suppressMessages(main(args)), "SOURCE_REVIEW_INVALID")
+  hash = sourceTool$sourceReviewTool(root, "inst/tools/refresh_phase02_baselines.R")$phase02_original_sha256_file
+  for (i in 1:2) {
+    write.dcf(data.frame(
+      Schema = c("gemodelr-source-review-v2", "gemodelr-serialization-review-v2")[i],
+      SHA256 = hash(c(manifest, file.path(root, "R/modelSerialization.R"))[i]),
+      Reviewer = "Synthetic fixture", Date = "2026-01-01", State = "approved"
+    ), file.path(root, "docs/release", c("SOURCE-REVIEW.dcf", "SERIALIZATION-REVIEW.dcf")[i]))
+  }
+  expect_message(main(args), "source_approval=reviewed")
+  # A constant outside the native functions leaves all symbol hashes intact.
+  cat("\nconst int tile = 16;\n", file = file.path(root, "src/kernel.cpp"), append = TRUE)
+  expect_identical(collector(root, include_git = FALSE)$expression_hash,
+                   inventory$expression_hash)
+  expect_error(suppressMessages(main(args)), "SOURCE_MANIFEST_MISMATCH")
   after <- unname(tools::md5sum(expected_path)[[1L]])
   expect_identical(after, before)
 })
@@ -465,16 +510,23 @@ test_that("ledger validation is fixed-schema, exact-key, and fail-closed", {
   on.exit(unlink(root, recursive = TRUE), add = TRUE)
   inventory <- tool$provenance_collect_sources(root, include_git = FALSE)
   expected <- inventory[c("path", "symbol")]
-  ledger <- tool$provenance_build_ledger(inventory)
-  ledger$classification <- "new-independent"
-  ledger$copyright_holder <- "Fixture Author"
-  ledger$license_basis <- "fixture-license"
-  ledger$evidence <- "fixture review"
-  ledger$reviewer <- "Fixture Reviewer"
-  ledger$review_date <- "2026-08-25"
-  ledger$status <- "reviewed-provisional"
-
-  expect_true(tool$provenance_validate_ledger(ledger, expected, inventory))
+  ledger = provenance_reviewed_ledger(tool, inventory)
+  for (args in list(c("init", "-q"), c("add", "R", "src"),
+                    c("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+                      "commit", "-qm", "snapshot"))) {
+    expect_equal(system2(tool$provenance_git_executable(), shQuote(c("-C", root, args))), 0L)
+  }
+  ledger$first_local_commit = tool$provenance_git_lines(root, c("rev-parse", "HEAD"))
+  expect_true(tool$provenance_validate_inventory(ledger, expected, inventory, root))
+  other = inventory
+  generated = other$symbol == "@generated"
+  other$generated_from[generated] = "src/kernel.cpp::helper"
+  expect_error(tool$provenance_validate_ledger(ledger, expected, other),
+               "PROVENANCE_ROW_BLOCKING")
+  revised = tool$provenance_build_ledger(other, ledger)
+  expect_true(all(revised$status[generated] == "metadata-review-required"))
+  expect_true(all(revised$reviewer[generated] == ""))
+  expect_identical(revised[!generated, ], ledger[!generated, ])
   expect_error(
     tool$provenance_validate_ledger(ledger[, -1L], expected, inventory),
     "PROVENANCE_COLUMNS_MISSING"
@@ -483,18 +535,19 @@ test_that("ledger validation is fixed-schema, exact-key, and fail-closed", {
     tool$provenance_validate_ledger(rbind(ledger, ledger[1L, ]), expected, inventory),
     "PROVENANCE_DUPLICATE_KEY"
   )
+  row = which(ledger$symbol == "alpha")
   third_party <- ledger
-  third_party[["classification"]][[1L]] <- "third-party"
-  third_party[["upstream_repository"]][[1L]] <- "https://example.invalid/vendor"
-  third_party[["upstream_commit"]][[1L]] <- "vendor-1"
-  third_party[["upstream_path"]][[1L]] <- third_party[["path"]][[1L]]
-  third_party[["copyright_holder"]][[1L]] <- "Fixture Vendor"
-  third_party[["license_basis"]][[1L]] <- "fixture-vendor-license"
-  third_party[["status"]][[1L]] <- "reviewed-third-party"
-  validator <- get("provenance_validate_ledger", envir = tool)
-  expect_true(validator(third_party, expected, inventory))
+  third_party[["classification"]][[row]] <- "third-party"
+  third_party[["upstream_repository"]][[row]] <- "https://example.invalid/vendor"
+  third_party[["upstream_commit"]][[row]] <- "vendor-1"
+  third_party[["upstream_path"]][[row]] <- third_party[["path"]][[row]]
+  third_party[["copyright_holder"]][[row]] <- "Fixture Vendor"
+  third_party[["license_basis"]][[row]] <- "fixture-vendor-license"
+  third_party[["status"]][[row]] <- "reviewed-third-party"
+  validator <- get("provenance_validate_inventory", envir = tool)
+  expect_true(validator(third_party, expected, inventory, root))
   uncovered <- third_party
-  uncovered[["license_basis"]][[1L]] <- ""
+  uncovered[["license_basis"]][[row]] <- ""
   expect_error(
     validator(uncovered, expected, inventory),
     "PROVENANCE_ROW_BLOCKING"
@@ -536,6 +589,24 @@ test_that("review fields reject arbitrary states impossible dates and mismatches
     tool$provenance_validate_ledger(loose_date, expected, inventory),
     "PROVENANCE_ROW_BLOCKING"
   )
+  for (name in c("   ", "Pending", "TBD", "na", " NA ", "<NA>", "n/a")) {
+    placeholder = ledger
+    placeholder$reviewer[1] = name
+    expect_error(tool$provenance_validate_review_fields(placeholder), "PROVENANCE_ROW_BLOCKING")
+  }
+  csv = tempfile(fileext = ".csv")
+  on.exit(unlink(csv), add = TRUE)
+  for (field in c("contributors", "license_basis", "copyright_holder", "evidence", "reviewer")) {
+    placeholder = ledger
+    placeholder[[field]][1] = NA_character_
+    write.csv(placeholder, csv, row.names = FALSE)
+    placeholder = tool$provenance_read_csv(csv)
+    expect_identical(placeholder[[field]][1], "NA")
+    expect_error(tool$provenance_validate_review_fields(placeholder), "PROVENANCE_ROW_BLOCKING")
+  }
+  future = ledger
+  future$review_date[1] = as.character(Sys.Date() + 1)
+  expect_error(tool$provenance_validate_review_fields(future), "PROVENANCE_ROW_BLOCKING")
   mismatched <- ledger
   mismatched$status[[1L]] <- "reviewed-cleared"
   expect_error(

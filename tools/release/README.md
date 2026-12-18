@@ -203,6 +203,7 @@ and approval of the original serializer remain specific to those bytes.
 
 ```sh
 rtk Rscript --vanilla tools/source_review.R --propose /tmp/private-review/SOURCE-MANIFEST.csv
+rtk Rscript --vanilla tools/provenance_inventory.R --check
 rtk Rscript --vanilla tools/source_review.R --verify
 rtk Rscript --vanilla tools/check_release_gates.R --offline
 ```
@@ -211,7 +212,11 @@ Choose a new file in an existing private directory outside the checkout.
 The proposal lists paths and SHA-256 hashes of the current code, native
 sources, compatibility fixtures, selected checks and provenance records.
 It leaves the historical normalization and hashes intact. Recreate it after
-any change to those inputs, including a reviewed ledger update.
+any change to those inputs, including a reviewed ledger update. The standalone
+inventory check requires a matching `docs/release/SOURCE-MANIFEST.csv` after
+the symbol and review-field checks pass. It reports byte comparison and
+history separately and requires both independent review records below.
+The source verifier additionally runs the identity and serializer checks.
 
 Review the provenance keys and expressions, identity occurrences, serializer
 delta and predecessor behavior before recording a decision. The verifier

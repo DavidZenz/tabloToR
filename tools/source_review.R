@@ -3,7 +3,11 @@
 # current implementation, including the serializer and installed native code.
 sourceReviewTool = function(root, name) {
   path = file.path(root, name)
-  if (!file.exists(path) || nzchar(Sys.readlink(path))) stop("Missing review tool")
+  if (!file.exists(path) || nzchar(Sys.readlink(path)) ||
+      !identical(normalizePath(path, winslash = "/", mustWork = TRUE),
+                 file.path(normalizePath(root, winslash = "/", mustWork = TRUE), name))) {
+    stop("Missing review tool")
+  }
   tool = new.env(parent = globalenv())
   sys.source(path, envir = tool)
   tool
@@ -33,6 +37,11 @@ sourceReviewFiles = function(root) {
             "tools/check_release_gates.R", "tools/provenance_inventory.R",
             "docs/release/public-source.json",
             "docs/provenance/EXPECTED-KEYS.csv", "docs/provenance/PROVENANCE.csv",
+            "docs/provenance/INVENTORY-REVIEW.csv", "docs/provenance/ATTRIBUTION.md",
+            "docs/provenance/RIGHTS.md",
+            "docs/provenance/REVIEW-BASE.dcf",
+            "vignettes/gtap-quota.Rmd", "vignettes/gtap-scenarios.Rmd",
+            "tests/testthat/test-provenance-inventory.R", "tests/testthat/test-release-gates.R",
             file.path("tests/testthat", c("helper-compatibility.R",
               "helper-three-region.R", "helper-numerical-baseline.R",
               "helper-transactional-state.R", "helper-serialization.R")))
@@ -75,6 +84,7 @@ sourceReviewStatus = function(root) {
                       check.names = FALSE, na.strings = character())
   sourceReviewCompare(root, manifest)
   expected = c(hash(paths[1]), hash(file.path(root, "R/modelSerialization.R")))
+  provenance = sourceReviewTool(root, "tools/provenance_inventory.R")
   schemas = c("gemodelr-source-review-v2", "gemodelr-serialization-review-v2")
   for (i in seq_along(expected)) {
     record = read.dcf(paths[i + 1L], all = TRUE)
@@ -88,8 +98,9 @@ sourceReviewStatus = function(root) {
         is.na(as.Date(record$Date, "%Y-%m-%d")) ||
         as.Date(record$Date) > Sys.Date()) return("SOURCE_REVIEW_INVALID")
     if (record$State == "pending") return("SOURCE_REVIEW_PENDING")
-    if (record$State != "approved" || tolower(trimws(record$Reviewer)) %in%
-        c("pending", "unknown", "none", "tbd", "n/a")) return("SOURCE_REVIEW_INVALID")
+    if (record$State != "approved" || provenance$provenance_missing(record$Reviewer)) {
+      return("SOURCE_REVIEW_INVALID")
+    }
   }
   "reviewed"
 }

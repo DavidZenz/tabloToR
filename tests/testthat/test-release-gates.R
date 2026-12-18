@@ -278,7 +278,9 @@ test_that("current source review covers all code and rejects drift", {
   expect_true(all(grepl("^[0-9a-f]{64}$", manifest$sha256)))
   expect_true(all(file.path("R", list.files(file.path(source, "R"),
     pattern = "[.]R$", recursive = TRUE)) %in% files))
-  expect_true(all(c("R/modelSerialization.R", "src/sparse-lu.cpp",
+  expect_true(all(c("docs/provenance/ATTRIBUTION.md", "docs/provenance/INVENTORY-REVIEW.csv",
+    "vignettes/gtap-quota.Rmd", "vignettes/gtap-scenarios.Rmd",
+    "R/modelSerialization.R", "src/sparse-lu.cpp",
     "inst/cpp/sparse-elimination.cpp", "inst/compatibility/matrix-support.dcf") %in% files))
 
   root = tempfile("review-fixture-")
@@ -319,10 +321,14 @@ test_that("current source review covers all code and rejects drift", {
     ), paths[i + 1L])
   }
   expect_identical(tool$sourceReviewStatus(root), "reviewed")
-  record = readLines(paths[3])
-  writeLines(sub("^Reviewer: .*", "Reviewer: pending", record), paths[3])
-  expect_identical(tool$sourceReviewStatus(root), "SOURCE_REVIEW_INVALID")
-  writeLines(record, paths[3])
+  for (path in paths[2:3]) {
+    record = readLines(path)
+    for (name in c("pending", "NA", " nA ", "<NA>", "unreviewed")) {
+      writeLines(sub("^Reviewer: .*", paste0("Reviewer: ", name), record), path)
+      expect_identical(tool$sourceReviewStatus(root), "SOURCE_REVIEW_INVALID")
+    }
+    writeLines(record, path)
+  }
   cat("Reviewer: conflicting\n", file = paths[3], append = TRUE)
   expect_identical(tool$sourceReviewStatus(root), "SOURCE_REVIEW_INVALID")
 })
@@ -1459,6 +1465,13 @@ loadProvenanceFixtureTool = function(path) {
   environment
 }
 
+fixtureGit = function(root, ...) {
+  command = if (file.exists("/usr/bin/git")) "/usr/bin/git" else "git"
+  output = system2(command, shQuote(c("-C", root, ...)), stdout = TRUE, stderr = TRUE)
+  stopifnot(is.null(attr(output, "status")))
+  output
+}
+
 writeIntegratedSourceEvidence = function(root) {
   sourceRoot = releaseGateProjectRoot()
   sourceLines = list(
@@ -1526,8 +1539,19 @@ writeIntegratedSourceEvidence = function(root) {
   ledger$classification[inherited] = "inherited-identical"
   ledger$upstream_repository[inherited] =
     "https://github.com/mivanic/tabloToR"
-  ledger$upstream_commit[inherited] =
-    "7e063c65a19713857ed13023f8b77dad45b15c90"
+  revision = fixtureGit(root, "rev-parse", "HEAD")
+  ledger$upstream_commit[inherited] = revision
+  # The committed fixture sources provide real upstream blobs for this test.
+  response = file.path(root, "docs/provenance/UPSTREAM-RESPONSE.md")
+  rights = file.path(root, "docs/provenance/RIGHTS.md")
+  writeLines(sub("upstream-fixture-commit", revision, readLines(response)), response)
+  request = file.path(root, "docs/provenance/UPSTREAM-REQUEST.md")
+  writeLines(sub("upstream-fixture-commit", revision, readLines(request)), request)
+  markers = sub("upstream-fixture-commit", revision, readLines(rights))
+  markers = sub("^Request-Content-Hash: .*",
+                paste0("Request-Content-Hash: ", unname(tools::md5sum(request))), markers)
+  writeLines(sub("^Evidence-Hash: .*", paste0("Evidence-Hash: ", unname(tools::md5sum(response))),
+                 markers), rights)
   ledger$upstream_path[inherited] = ledger$path[inherited]
   ledger$copyright_holder[inherited] = "Maros Ivanic"
   ledger$contributors[inherited] = "Maros Ivanic"
@@ -1619,6 +1643,16 @@ writeIntegratedAttributionEvidence = function(root, ledger, blockers) {
   }, character(1))
   path = file.path(root, "docs", "provenance", "ATTRIBUTION.md")
   ledgerPath = file.path(root, "docs", "provenance", "PROVENANCE.csv")
+  reviewPath = file.path(root, "docs", "provenance", "INVENTORY-REVIEW.csv")
+  tool = loadProvenanceFixtureTool(file.path(root, "tools/provenance_inventory.R"))
+  inventory = tool$provenance_collect_sources(root, include_git = FALSE)
+  history = tool$provenance_history_rows(ledger[FALSE, ], ledger, inventory)
+  history$disposition = "accepted"
+  write.csv(history, reviewPath, row.names = FALSE)
+  fixtureGit(root, "add", "docs/provenance")
+  fixtureGit(root, "commit", "--quiet", "-m", "synthetic reviewed ledger")
+  writeLines(paste("Revision:", fixtureGit(root, "rev-parse", "HEAD")),
+             file.path(root, "docs/provenance/REVIEW-BASE.dcf"))
   writeLines(c(
     "# Synthetic attribution fixture",
     "",
@@ -1629,8 +1663,10 @@ writeIntegratedAttributionEvidence = function(root, ledger, blockers) {
       "Inventory-Snapshot-MD5: ",
       unname(tools::md5sum(ledgerPath)[[1L]])
     ),
+    "Inventory-Review-Path: docs/provenance/INVENTORY-REVIEW.csv",
+    paste0("Inventory-Review-MD5: ", unname(tools::md5sum(reviewPath)[[1L]])),
     "Upstream-Repository: https://github.com/mivanic/tabloToR",
-    "Upstream-Commit: upstream-fixture-commit",
+    paste0("Upstream-Commit: ", unique(ledger$upstream_commit[nzchar(ledger$upstream_commit)])),
     "Reviewer: David Zenz",
     "Review-Date: 2026-08-27",
     "",
@@ -1786,7 +1822,7 @@ writeCompleteIntegratedFixture = function(root, blockers = character()) {
   invisible(root)
 }
 
-rewriteIntegratedLedger = function(root, ledger) {
+rewriteIntegratedLedger = function(root, ledger, withReview = FALSE) {
   path = file.path(root, "docs", "provenance", "PROVENANCE.csv")
   write.csv(ledger, path, row.names = FALSE, na = "")
   attributionPath = file.path(
@@ -1801,6 +1837,24 @@ rewriteIntegratedLedger = function(root, ledger) {
   attribution[grepl("^Inventory-Snapshot-MD5:", attribution)] = paste0(
     "Inventory-Snapshot-MD5: ", unname(tools::md5sum(path)[[1L]])
   )
+  if (withReview) {
+    tool = loadProvenanceFixtureTool(file.path(root, "tools/provenance_inventory.R"))
+    base = tool$provenance_review_base(root)
+    tmp = tempfile()
+    on.exit(unlink(tmp))
+    tool$provenance_blob(root, base, "docs/provenance/PROVENANCE.csv", tmp)
+    prior = tool$provenance_read_csv(tmp)
+    inventory = tool$provenance_collect_sources(root, include_git = FALSE)
+    rows = tool$provenance_history_rows(prior, ledger, inventory)
+    rows$disposition = "accepted"
+    history = file.path(root, "docs/provenance/INVENTORY-REVIEW.csv")
+    tool$provenance_blob(root, base, "docs/provenance/INVENTORY-REVIEW.csv", history)
+    write.table(rows, history, sep = ",", append = TRUE, col.names = FALSE,
+                row.names = FALSE, qmethod = "double")
+    attribution = sub("^Inventory-Review-MD5: .*",
+                      paste0("Inventory-Review-MD5: ", unname(tools::md5sum(history))),
+                      attribution)
+  }
   writeLines(attribution, attributionPath, useBytes = TRUE)
 }
 
@@ -1895,7 +1949,7 @@ writeCompleteIntegratedCleanroomFixture <- function(root) {
   ledger$upstream_path[inherited] <- ""
   ledger$license_basis[inherited] <- "fixture-original-code-license"
   ledger$status[inherited] <- "reviewed-provisional"
-  rewriteIntegratedLedger(root, ledger)
+  rewriteIntegratedLedger(root, ledger, withReview = TRUE)
   invisible(root)
 }
 
@@ -1918,8 +1972,9 @@ test_that("complete clean-room replacement joins the integrated release graph", 
   key <- paste(ledger$path, ledger$symbol, sep = "::")
   row <- key == "R/processTablo.R::processTablo"
   ledger$classification[row] <- "inherited-modified"
-  ledger$upstream_repository[row] <- "https://example.invalid/upstream"
-  ledger$upstream_commit[row] <- "fixture-upstream"
+  ledger$upstream_repository[row] = sub("^Upstream-Repository: ", "",
+    grep("^Upstream-Repository: ", readLines(file.path(root, "docs/provenance/RIGHTS.md")), value = TRUE))
+  ledger$upstream_commit[row] = fixtureGit(root, "rev-list", "--max-parents=0", "HEAD")
   ledger$upstream_path[row] <- "R/processTablo.R"
   ledger$license_basis[row] <- "public-domain-cc0"
   ledger$status[row] <- "reviewed-mixed-provisional"
@@ -2052,6 +2107,155 @@ test_that("integrated provenance is bound to current source and Git evidence", {
   }
 })
 
+test_that("origin checks bind rights, upstream expressions and Git paths", {
+  root = tempfile("review-origin-")
+  on.exit(unlink(root, recursive = TRUE), add = TRUE)
+  writeCompleteIntegratedFixture(root)
+  tool = loadProvenanceFixtureTool(file.path(root, "tools/provenance_inventory.R"))
+  old = tool$provenance_read_csv(file.path(root, "docs/provenance/PROVENANCE.csv"))
+  i = which(old$symbol == "processTablo")
+  expect_length(i, 1)
+  expect_true(tool$provenance_validate_origins(root, old))
+  inventory = tool$provenance_collect_sources(root, include_git = FALSE)
+  expected = old[c("path", "symbol")]
+  expect_true(tool$provenance_validate_ledger(old, expected, inventory, root))
+  relabel = old
+  relabel$classification[i] = "new-independent"
+  relabel$status[i] = "reviewed-provisional"
+  relabel[i, c("upstream_repository", "upstream_commit", "upstream_path")] = ""
+  expect_error(tool$provenance_validate_ledger(relabel, expected, inventory, root),
+               "PROVENANCE_HISTORY_INVALID")
+  for (field in c("upstream_commit", "upstream_path", "upstream_repository",
+                  "symbol", "expression_hash")) {
+    bad = old
+    bad[[field]][i] = "incorrect"
+    expect_error(tool$provenance_validate_origins(root, bad),
+                 "PROVENANCE_ORIGIN_MISMATCH", info = field)
+  }
+  bad = old
+  bad$first_local_commit[i] = strrep("a", 40L)
+  expect_error(tool$provenance_validate_origins(root, bad), "PROVENANCE_GIT_EVIDENCE_MISSING")
+  bad = old
+  bad$path[i] = "R/missing.R"
+  expect_error(tool$provenance_validate_origins(root, bad), "PROVENANCE_GIT_EVIDENCE_MISSING")
+  bad = old
+  bad$upstream_commit[i] = fixtureGit(root, "rev-parse", "HEAD")
+  rewriteIntegratedLedger(root, bad)
+  expect_identical(evaluateReleaseGate(root)$reason_codes, "PROVENANCE_ORIGIN_MISMATCH")
+})
+
+test_that("history binds every field of both records without changing the CSV schema", {
+  root = tempfile("review-records-")
+  on.exit(unlink(root, recursive = TRUE), add = TRUE)
+  writeCompleteIntegratedFixture(root)
+  tool = loadProvenanceFixtureTool(file.path(root, "tools/provenance_inventory.R"))
+  path = file.path(root, "docs/provenance/PROVENANCE.csv")
+  prior = tool$provenance_read_csv(path)
+  inventory = tool$provenance_collect_sources(root, include_git = FALSE)
+  ledger = prior
+  i = which(ledger$classification == "new-independent")[1L]
+  ledger$classification[i] = "third-party"
+  ledger$status[i] = "reviewed-third-party"
+  ledger$upstream_repository[i] = "https://example.invalid/vendor"
+  ledger$upstream_commit[i] = "vendor-1"
+  ledger$upstream_path[i] = "src/original.cpp"
+  ledger$notes[i] = "Fixture, including a colon and a newline\n\u00e9"
+  rewriteIntegratedLedger(root, ledger, withReview = TRUE)
+  validate = function(x) tool$provenance_validate_history(root, x, inventory)
+  expect_true(validate(tool$provenance_read_csv(path)))
+  signed = tool$provenance_history_rows(prior, ledger, inventory)
+  expect_identical(names(signed), tool$provenance_history_columns)
+  expect_match(signed$evidence, "before-sha256=[a-f0-9]{64}; after-sha256=[a-f0-9]{64}$")
+  for (field in c("notes", "language", "upstream_repository", "upstream_commit", "upstream_path")) {
+    bad = ledger
+    bad[[field]][i] = "different"
+    expect_error(validate(bad), "PROVENANCE_HISTORY_INVALID", info = field)
+    old = prior
+    old[[field]][i] = "different"
+    expect_false(identical(signed$evidence,
+                           tool$provenance_history_rows(old, ledger, inventory)$evidence))
+  }
+  # Even after refreshing the attribution checksum, the decision is stale.
+  ledger$notes[i] = "Different interpretation"
+  rewriteIntegratedLedger(root, ledger)
+  expect_identical(evaluateReleaseGate(root)$reason_codes, "PROVENANCE_HISTORY_INVALID")
+})
+
+test_that("matching record checksums cannot conceal an omitted or empty transition", {
+  root = tempfile("review-history-")
+  on.exit(unlink(root, recursive = TRUE), add = TRUE)
+  writeCompleteIntegratedFixture(root)
+  paths = file.path(root, "docs/provenance", c("PROVENANCE.csv", "INVENTORY-REVIEW.csv",
+                                             "ATTRIBUTION.md"))
+  tool = loadProvenanceFixtureTool(file.path(root, "tools/provenance_inventory.R"))
+  old = tool$provenance_read_csv(paths[1])
+  ledger = old
+  ledger$evidence[1] = "revised origin assessment"
+  rewriteIntegratedLedger(root, ledger)
+  expect_identical(evaluateReleaseGate(root)$reason_codes, "PROVENANCE_HISTORY_INVALID")
+  rewriteIntegratedLedger(root, ledger, withReview = TRUE)
+  expect_true(evaluateReleaseGate(root)$release_ready)
+  writeLines(readLines(paths[2])[1], paths[2])
+  writeLines(sub("^Inventory-Review-MD5: .*",
+    paste0("Inventory-Review-MD5: ", unname(tools::md5sum(paths[2]))),
+    readLines(paths[3])), paths[3])
+  expect_identical(evaluateReleaseGate(root)$reason_codes, "PROVENANCE_HISTORY_INVALID")
+})
+
+test_that("the pinned ledger requires one accepted record per exact change", {
+  root = tempfile("review-append-")
+  on.exit(unlink(root, recursive = TRUE), add = TRUE)
+  writeCompleteIntegratedFixture(root)
+  dir = file.path(root, "docs/provenance")
+  tool = loadProvenanceFixtureTool(file.path(root, "tools/provenance_inventory.R"))
+  old = tool$provenance_read_csv(file.path(dir, "PROVENANCE.csv"))
+  path = file.path(dir, "INVENTORY-REVIEW.csv")
+  original = readLines(path)
+  current = old
+  current$symbol[1] = "replacement"
+  current$expression_hash[2] = strrep("b", 32L)
+  current$evidence[3] = "metadata changed"
+  inventory = current
+  inventory$line_start = 1L
+  inventory$line_end = 3L
+  validate = function() tool$provenance_validate_history(root, current, inventory)
+  expect_error(validate(), "PROVENANCE_HISTORY_INVALID")
+  rows = tool$provenance_history_rows(old, current, inventory)
+  expect_setequal(rows$change, c("added", "removed", "expression-hash-changed", "metadata-changed"))
+  rows$reviewer[rows$change == "removed"] = "Fixture Reviewer"
+  rows$review_date[rows$change == "removed"] = "2026-08-25"
+  rows$disposition = "accepted"
+  write = function(records, prefix = original) {
+    writeLines(prefix, path)
+    write.table(records, path, sep = ",", append = TRUE, col.names = FALSE,
+                row.names = FALSE, qmethod = "double")
+  }
+  write(rows)
+  expect_true(validate())
+  write(rows[rows$change != "removed", ])
+  expect_error(validate(), "PROVENANCE_HISTORY_INVALID")
+  write(rbind(rows, rows[1, ]))
+  expect_error(validate(), "PROVENANCE_HISTORY_INVALID")
+  write(rows, sub("accepted", "pending", original))
+  expect_error(validate(), "PROVENANCE_HISTORY_INVALID")
+  for (field in names(rows)) {
+    bad = rows
+    bad[[field]][1] = "pending"
+    write(bad)
+    expect_error(validate(), "PROVENANCE_HISTORY_INVALID", info = field)
+  }
+  bad = rows
+  bad$reviewer[bad$change == "removed"] = " NA "
+  write(bad)
+  expect_error(validate(), "PROVENANCE_HISTORY_INVALID")
+  for (date in c("2026-02-30", as.character(Sys.Date() + 1))) {
+    bad = rows
+    bad$review_date[bad$change == "removed"] = date
+    write(bad)
+    expect_error(validate(), "PROVENANCE_HISTORY_INVALID")
+  }
+})
+
 test_that("shared provenance validation accepts only complete third-party evidence", {
   root = tempfile("release-gate-integrated-third-party-")
   on.exit(unlink(root, recursive = TRUE), add = TRUE)
@@ -2156,6 +2360,13 @@ test_that("integrated release mutations fail at their exact boundary", {
         "  value + 1",
         "}"
       ), file.path(root, "R", "processTablo.R"), useBytes = TRUE)
+    ),
+    attribution_review = list(
+      reason = "ATTRIBUTION_DESTINATION_MISMATCH",
+      stream = "attribution",
+      mutate = function(root) writeLines("changed", file.path(
+        root, "docs/provenance/INVENTORY-REVIEW.csv"
+      ))
     ),
     attribution_destination = list(
       reason = "ATTRIBUTION_DESTINATION_MISSING",
@@ -2398,7 +2609,7 @@ test_that("all six attribution destinations retain exact reviewed evidence", {
         "Unreviewed Person"
       ledger$copyright_holder[
         key == "R/GEModel.R::GEModel$loadTablo"] = "Unreviewed Person"
-      rewriteIntegratedLedger(root, ledger)
+      rewriteIntegratedLedger(root, ledger, withReview = TRUE)
     },
     NEWS = function(root) {
       path = file.path(root, "NEWS.md")

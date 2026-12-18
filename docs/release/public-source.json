@@ -2108,6 +2108,10 @@
       "reason": "Private canonical rights, attribution, and source-evidence records"
     },
     {
+      "path": "docs/provenance/REVIEW-BASE.dcf",
+      "reason": "Private provenance review and proposal inputs"
+    },
+    {
       "path": "docs/provenance/RIGHTS.md",
       "reason": "Private canonical rights, attribution, and source-evidence records"
     },
