@@ -61,20 +61,24 @@
   }
   # The shock is a percentage change in the power of the tariff.
   power = paid / cost
-  target = rep(1, length(cost))
-  if (!is.null(points)) {
+  # Evaluate the change directly to preserve small nonzero shocks.
+  if (is.null(points)) {
+    shock = 100 * ((cost - paid) / paid)
+  } else {
     if (!is.numeric(points) || length(points) != 1L || !is.finite(points)) {
       stop("percentagePoints must be a finite number", call. = FALSE)
     }
+    points = as.numeric(points)
     target = power + points / 100
+    if (any(!is.finite(target) | target <= 0)) stop("Invalid tariff power", call. = FALSE)
+    shock = points / power
   }
-  if (any(!is.finite(power) | power <= 0 | !is.finite(target) | target <= 0 |
-          !is.finite(100 * (target / power - 1)))) {
+  if (any(!is.finite(power) | power <= 0 | !is.finite(shock) | shock <= -100)) {
     stop("Invalid tariff power", call. = FALSE)
   }
   labels = sprintf('tms["%s","%s","%s"]', axes[[1]][grid[[1]]],
                    axes[[2]][grid[[2]]], axes[[3]][grid[[3]]])
-  setNames(100 * (target / power - 1), labels)
+  setNames(shock, labels)
 }
 
 .gtap_database = function(model) {
@@ -99,7 +103,9 @@
     # into a single axis participate in label matching.
     target = original
     if (is.null(dim(target))) {
-      if (length(dim(current)) == 1L && !is.null(names(target))) {
+      # Legacy updates can drop dim() but keep the one-dimensional names.
+      labelled_vector = is.null(dim(current)) && !is.null(names(current))
+      if ((length(dim(current)) == 1L || labelled_vector) && !is.null(names(target))) {
         target = array(target, length(target), list(names(target)))
       } else {
         current = as.vector(current)
@@ -128,8 +134,231 @@
       .gtap_data(model, fields)[fields]
     },
     updatedDatabase = function() .gtap_database(model),
+    checkScenario = function(shocks) .gtap_scenario(model, shocks),
+    checkReplay = function(scenario, targets = numeric(), tolerance = 1e-5) {
+      .gtap_replay(model, scenario, targets, tolerance)
+    },
+    screenClosure = function(instruments, targets, fixed = NULL, backend = "Matrix",
+                             relativeCutoff = 1e-10, relativeTolerance = 1e-7) {
+      .gtap_screen(model, instruments, targets, fixed, backend,
+                   relativeCutoff, relativeTolerance)
+    },
     checkBalance = function(atol = 1e-6, rtol = 1e-6) {
       .gtap_balance(model, atol, rtol)
     }
   )
+}
+
+# Resolve to canonical coordinates before combining aliases. For bilateral
+# variables the local offset is the linear position in the GTAP trade arrays.
+.gtap_coordinates = function(labels, index) {
+  if (!is.character(labels) || !length(labels) || anyNA(labels) ||
+      any(!nzchar(trimws(labels)))) stop("Supply named GTAP coordinates", call. = FALSE)
+  x = .closure_coordinates(labels, index)
+  x$local = x$position - vapply(x$id, function(i) {
+    index$variables[[i]]$global_start
+  }, numeric(1)) + 1
+  x$exogenous = vapply(seq_along(labels), function(i) {
+    .closure_is_exogenous(index$variables[[x$id[i]]], x$position[i])
+  }, logical(1))
+  x
+}
+
+.gtap_scenario = function(model, shocks) {
+  accounts = .gtap_balance(model, 1e-6, 1e-6)
+  if (length(model$solution) || length(model$compactOutput)) {
+    stop("Check the scenario on a freshly loaded baseline", call. = FALSE)
+  }
+  if (!is.numeric(shocks) || !is.null(dim(shocks)) || any(!is.finite(shocks))) {
+    stop("Supply finite named shocks", call. = FALSE)
+  }
+  active = numeric()
+  power = numeric()
+  flows = logical()
+  if (length(shocks)) {
+    x = .gtap_coordinates(names(shocks), .closure_index(model))
+    combined = .shock_totals(x$position, shocks)
+    if (any(!x$exogenous[combined$first])) stop("Shock outside the closure", call. = FALSE)
+    active = setNames(combined$values, x$label[combined$first])
+    routes = combined$first[startsWith(names(active), "tms[") |
+                              startsWith(names(active), "qxs[")]
+    if (length(routes)) {
+      d = .gtap_data(model, c("vcif", "vmsb"))
+      loc = x$local[routes]
+      flows = setNames(d$vcif[loc] > 0 & d$vmsb[loc] > 0, x$label[routes])
+      duty = combined$first[startsWith(names(active), "tms[")]
+      at = x$local[duty]
+      power = setNames(d$vmsb[at] / d$vcif[at], x$label[duty])
+      if (any(active[names(power)] <= -100)) stop("Invalid tariff power", call. = FALSE)
+    }
+  }
+  list(passed = length(active) > 0 && all(accounts$passed) && all(flows) &&
+         all(is.finite(power) & power > 0),
+       activeCount = length(active), shocks = active, accounts = accounts,
+       positiveFlows = flows, power = power,
+       closure = model$closure, swaps = model$.closureSwaps,
+       source = model$sourceData$tablo_fingerprint,
+       baseline = model$sourceData$data_fingerprint)
+}
+
+.gtap_replay = function(model, scenario, targets, tolerance) {
+  if (!is.numeric(tolerance) || length(tolerance) != 1L ||
+      !is.finite(tolerance) || tolerance < 0 ||
+      !is.numeric(targets) || !is.null(dim(targets)) || any(!is.finite(targets))) {
+    stop("Check replay targets and tolerance", call. = FALSE)
+  }
+  if (!is.list(scenario) || !identical(scenario$source, model$sourceData$tablo_fingerprint) ||
+      !identical(scenario$baseline, model$sourceData$data_fingerprint) ||
+      !identical(scenario$closure, model$closure) ||
+      !identical(scenario$swaps, model$.closureSwaps) ||
+      !is.logical(scenario$passed) || !is.numeric(scenario$power) ||
+      !(length(model$solution) || length(model$compactOutput))) {
+    stop("Use a checkScenario result and a solved model from the same baseline", call. = FALSE)
+  }
+  d = .gtap_data(model, c("vcif", "vmsb", "qxs"))
+  index = .closure_index(model)
+  explicit = model$explicitShocks
+  if (!length(explicit$labels)) stop("Replay the scenario with setShocks()", call. = FALSE)
+  x = .gtap_coordinates(explicit$labels, index)
+  total = .shock_totals(x$position, explicit$values)
+  applied = setNames(total$values, x$label[total$first])
+  if (!setequal(names(applied), names(scenario$shocks)) ||
+      !identical(applied, scenario$shocks[names(applied)])) {
+    stop("Scenario and replay shocks differ", call. = FALSE)
+  }
+  power = scenario$power
+  expected = actual = numeric()
+  if (length(power)) {
+    routes = .gtap_coordinates(names(power), index)
+    loc = routes$local
+    if (any(!routes$exogenous) || any(!is.finite(power) | power <= 0) ||
+        any(d$vcif[loc] <= 0 | d$vmsb[loc] <= 0)) {
+      stop("Replay requires exogenous tariffs and positive trade flows", call. = FALSE)
+    }
+    expected = power * scenario$shocks[names(power)]
+    actual = 100 * (d$vmsb[loc] / d$vcif[loc] - power)
+  }
+  if (length(targets)) {
+    x = .gtap_coordinates(names(targets), index)
+    if (any(!startsWith(x$label, "qxs[")) || anyDuplicated(x$position) ||
+        any(x$exogenous) || !identical(unname(dimnames(d$qxs)), unname(dimnames(d$vcif)))) {
+      stop("Replay needs distinct endogenous qxs coordinates on the trade axes", call. = FALSE)
+    }
+    expected = c(expected, setNames(as.numeric(targets), x$label))
+    actual = c(actual, as.numeric(d$qxs[x$local]))
+  }
+  if (!length(expected) || any(!is.finite(c(actual, expected)))) {
+    stop("Supply a finite tariff or quantity comparison", call. = FALSE)
+  }
+  gaps = data.frame(coordinate = names(expected), expected = unname(expected),
+                    actual = unname(actual), gap = unname(actual - expected))
+  gaps$passed = abs(gaps$gap) <= tolerance
+  accounts = .gtap_balance(model, 1e-6, 1e-6)
+  list(passed = isTRUE(scenario$passed) && all(gaps$passed) && all(accounts$passed),
+       comparisons = gaps, accounts = accounts)
+}
+
+# Always rebuild the original, unswapped baseline on a disposable instance.
+.gtap_screen = function(model, instruments, targets, fixed, backend,
+                        relativeCutoff, relativeTolerance) {
+  .gemodelr_require_runtime(model, "screenClosure", model$loadedEngine)
+  if (length(model$.closureSwaps) || !length(model$closure) ||
+      length(model$solution) || length(model$compactOutput)) {
+    stop("Use a freshly loaded model with the unswapped closure", call. = FALSE)
+  }
+  index = .closure_index(model)
+  a = .gtap_coordinates(instruments, index)
+  b = .gtap_coordinates(names(targets), index)
+  if (any(!a$exogenous) || any(b$exogenous)) {
+    stop("Use exogenous instruments and endogenous targets", call. = FALSE)
+  }
+  instruments = a$label
+  names(targets) = b$label
+  if (length(fixed)) {
+    f = .gtap_coordinates(names(fixed), index)
+    if (any(!f$exogenous)) stop("Fixed shocks must be exogenous", call. = FALSE)
+    names(fixed) = f$label
+  }
+  path = tempfile(fileext = ".tab")
+  on.exit(unlink(path))
+  writeBin(model$sourceData$tablo_source, path)
+  probe = GEModel$new()
+  probe$loadTablo(path)
+  probe$setClosure(model$closure)
+  probe$setMemoryBudget(model$memoryBudget)
+  prepare = function() {
+    probe$setShocks(NULL)
+    probe$loadData(model$sourceData$loaded_data, engine = "sparse")
+    probe
+  }
+  checkNames = function(x) {
+    is.character(x) && length(x) > 0L && !anyNA(x) &&
+      all(nzchar(trimws(x))) && !anyDuplicated(x)
+  }
+  checkVector = function(x) {
+    is.numeric(x) && is.null(dim(x)) && length(x) > 0L &&
+      all(is.finite(x)) && checkNames(names(x))
+  }
+  checkTolerance = function(x) {
+    is.numeric(x) && length(x) == 1L && is.finite(x) && x > 0 && x < 1
+  }
+  if (!checkNames(instruments) ||
+      !checkVector(targets) || length(instruments) != length(targets)) {
+    stop("Supply distinct instrument names and equally many named target values")
+  }
+  if (!is.null(fixed) && (!checkVector(fixed) ||
+      length(intersect(c(instruments, names(targets)), names(fixed))))) {
+    stop("Supply finite named fixed shocks distinct from the instruments and targets")
+  }
+  if (length(intersect(instruments, names(targets))) ||
+      !checkTolerance(relativeCutoff) || !checkTolerance(relativeTolerance)) {
+    stop("Check instrument and target names and relative tolerances")
+  }
+  n = length(targets)
+  readResponse = function(shocks) {
+    trial = prepare()
+    if (!length(shocks)) shocks = setNames(0, instruments[1])
+    trial$setShocks(shocks)
+    suppressMessages(trial$solveModel(iter = 1L, steps = 1L, engine = "sparse",
+      backend = backend, output = "full", postsim = FALSE))
+    if (anyDuplicated(names(trial$solution)) ||
+        !all(names(targets) %in% names(trial$solution))) {
+      stop("Use exact names from the full baseline solution for targets")
+    }
+    value = unname(trial$solution[names(targets)])
+    if (length(value) != n || any(!is.finite(value))) stop("Invalid response")
+    value
+  }
+  # Subtract the intercept to allow a nonzero response under zero shocks.
+  intercept = readResponse(NULL)
+  reference = if (length(fixed)) readResponse(fixed) else intercept
+  response = matrix(0, n, n, dimnames = list(names(targets), instruments))
+  for (j in seq_len(n)) {
+    response[, j] = readResponse(setNames(1, instruments[j])) - intercept
+  }
+  decomposition = svd(response)
+  singular = decomposition$d
+  rank = sum(singular > max(singular) * relativeCutoff)
+  gap = as.numeric(targets) - reference
+  perpendicular = if (rank == n) numeric(0) else
+    as.numeric(crossprod(decomposition$u[, (rank + 1L):n, drop = FALSE], gap))
+  norm2 = sparse_scaled_l2
+  scale = max(norm2(targets), norm2(reference), norm2(gap))
+  distance = norm2(perpendicular)
+  prediction = replay = error = NULL
+  if (rank == n) {
+    # Full rank under the specified cutoff. Independently replay the result.
+    prediction = setNames(as.numeric(decomposition$v %*%
+      (crossprod(decomposition$u, gap) / singular)), instruments)
+    if (any(!is.finite(prediction))) stop("Invalid inferred shock")
+    replay = setNames(readResponse(c(fixed, prediction)), names(targets))
+    error = norm2(replay - targets)
+  }
+  list(rank = rank, size = n, singular = singular, condition = if (rank == n)
+         max(singular) / min(singular) else Inf,
+       distance = distance, scale = scale,
+       feasible = distance <= relativeTolerance * scale, unique = rank == n,
+       inferred = prediction, replay = replay, replayError = error,
+       passed = rank == n && error <= relativeTolerance * scale,
+       response = response, reference = setNames(reference, names(targets)))
 }

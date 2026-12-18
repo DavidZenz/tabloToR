@@ -85,6 +85,26 @@ the current model, including its latest successful solve or data reload.
     per accounting identity with residual maxima, the coordinate with
     greatest tolerance excess and a pass flag. Each cell has tolerance
     \code{atol + rtol * max(abs(lhs), abs(rhs))}.}
+  \item{\code{g$checkScenario(shocks)}}{On fresh data, check baseline
+    accounts, exogeneity, positive bilateral flows and the count of active
+    shocks after combining aliases. Returns \code{passed = FALSE} for a
+    no-op. Keep this result for a forward replay.}
+  \item{\code{g$screenClosure(instruments, targets, fixed = NULL, backend = "Matrix",
+    relativeCutoff = 1e-10, relativeTolerance = 1e-7)}}{On the unswapped
+    baseline, supply exogenous names, equally many named endogenous targets
+    and optional distinct fixed shocks. Uses fresh one-step sparse solves
+    to estimate the response matrix. Returns singular values, rank, condition,
+    feasibility, uniqueness, inferred shocks and replay error. Singular values
+    at or below the largest times \code{relativeCutoff} are discarded.
+    A pass requires full rank and a replay within \code{relativeTolerance}
+    times the largest norm of targets, reference and their difference.
+    Intended for small designs. This local test cannot certify a multistep fit.}
+  \item{\code{g$checkReplay(scenario, targets = numeric(), tolerance = 1e-5)}}{
+    After applying the same shocks via \code{setShocks()} and solving,
+    compare changes in tariff rates from updated values (percentage points)
+    and optional named endogenous \code{qxs} targets (percent).
+    Returns a comparison table with absolute tolerance tests, account checks
+    and a joint pass flag.}
   \item{\code{g$collectResults()}}{Return the current \code{ev}, \code{qgdp},
     \code{qo}, \code{qxs} and \code{walraslack} arrays in a named list.}
   \item{\code{g$updatedDatabase()}}{Return a reloadable copy of input data
@@ -166,6 +186,13 @@ also inherits from \code{GEModelR_postsim_error}. Set
 \code{diagnostics = TRUE} in \code{solveModel()} or
 \code{retryPostsim()} to add residual history, timings, allocation and
 capability evidence, detailed cleanup, and memory estimates.
+Both engines check the Euclidean residual relative to the actual right
+hand side before updating the database. A zero right hand side requires
+a zero residual. The maximum relative tolerance is \code{2e-7}.
+Suspicious Matrix LU pivots trigger a second factorization with balanced
+equations and columns. If the risk persists, check for dependent constraints
+and inconsistent units. For a small proposed swap, use \code{g$screenClosure()}
+on the original closure to inspect rank and feasibility.
 }
 
 \section{Supported high-level options}{
@@ -188,7 +215,7 @@ not change numerical defaults when unset.
     \code{"amd"}, \code{"metis"}, \code{"best"}, \code{"natural"}, and
     \code{"none"}. \code{"given"} is rejected.}
   \item{\code{GEModelR.sparse.structured_residual_tolerance}}{Sparse
-    candidate true-residual tolerance; default \code{2e-7}.}
+    relative residual tolerance from zero through \code{2e-7} (default).}
   \item{\code{GEModelR.sparse.elimination_pivot_tolerance}}{Pivot
     tolerance relative to the largest original coefficient in each
     structured elimination block; default \code{1e-12}. Zero pivots

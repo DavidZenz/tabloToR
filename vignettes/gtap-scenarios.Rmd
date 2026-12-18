@@ -42,6 +42,8 @@ a scenario. Linear residuals alone cannot establish accounting balance.
 
 ```{r tariff, eval=FALSE}
 shock = g$tariffShock("chm", "chn", "pol", percentagePoints = 5)
+plan = g$checkScenario(shock)
+if (!plan$passed) stop("Check the baseline, trade flows and active shocks")
 model$setShocks(shock)
 model$solveModel(engine = "sparse", iter = 1, steps = 1, diagnostics = TRUE)
 out = g$collectResults()
@@ -49,7 +51,12 @@ out$qxs["chm", "chn", "pol"]
 out$ev["pol"]
 out$walraslack
 g$checkBalance()
+g$checkReplay(plan)$comparisons
 ```
+
+Preflight combines equivalent coordinates. Removing a duty that is already
+zero can leave no active shock. Inspect `plan$activeCount` and the seven
+account checks before attributing any change to the policy.
 
 The initial tariff power is `VMSB / VCIF`. Raising a 25% tariff by five
 percentage points changes this power from 1.25 to 1.30 and gives a 4%
@@ -65,6 +72,7 @@ the mechanism. Check convergence with additional steps for policy work.
 updated = g$updatedDatabase()
 model$loadData(updated, engine = "sparse")
 model$setShocks(NULL)
+stopifnot(all(g$checkBalance()$passed))
 # Start an independent scenario from the original database.
 model$loadData(db, engine = "sparse")
 model$setShocks(g$removeTariff("chm", "chn", "pol"))
@@ -75,3 +83,14 @@ and parameters and converts updated coefficients back to the original
 header order. It does not write a HAR file. Use `saveRDS(updated, path)`
 for a private R copy. Keep proprietary inputs and outputs out of version
 control.
+
+Use `saveState()` and `loadState()` for an exact continuation. Reloading
+exported inputs recomputes baseline coefficients, including welfare terms.
+For independent policies, parse once, clear shocks and reload the original
+database for each run. Reapply the intended closure and any swaps.
+
+For a HAR round trip, inspect the reader's representation of one-dimensional
+headers. Keep `SAVE` in regional order and preserve `DVER` and untouched
+headers. Reattach lost labels only after verifying the stored order against
+the sets. After reading the file back, compare names, dimensions, axis order
+and values at the storage precision, reload and repeat all seven checks.

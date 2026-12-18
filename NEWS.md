@@ -1,5 +1,15 @@
 # GEModelR 0.1.0 (development)
 
+## Numerical checks and GTAP validation
+
+- Tiny shocks use the same relative residual test as large shocks. Both
+  engines reject unresolved small pivots. Legacy now factors with Matrix.
+- Invalid coordinates and numerical controls fail before replacing state.
+  Nonzero shocks require labels. Detailed iterative diagnostics can be
+  checkpointed. Export preserves regional names on legacy savings vectors.
+- The optional GTAP helpers check scenario inputs, screen small closure
+  designs and compare forward quantities and updated tariff rates.
+
 ## Closure and GTAP scenarios
 
 - Both engines support indexed `swapClosure()`. Use whole-variable names in

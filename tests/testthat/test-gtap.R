@@ -172,6 +172,48 @@ test_that("GTAP accounts locate asymmetric trade, tax and margin discrepancies",
   expect_error(g$checkBalance(), "vmfb")
 })
 
+test_that("GTAP export aligns updated regional vectors with the original header", {
+  path = withr::local_tempfile(fileext = ".tab")
+  writeLines(c(
+    "Set reg (a,b,c);",
+    "Coefficient (all,r,reg) vmsb(r);",
+    'Read vmsb from file gtapdata header "PAID";',
+    "Coefficient (all,r,reg) vcif(r);",
+    'Read vcif from file gtapdata header "COST";',
+    "Variable (change)(all,r,reg) tax(r);",
+    "Variable (change)(all,r,reg) q(r);",
+    "Equation trade (all,r,reg) q(r) = 2 * tax(r);",
+    "Update (all,r,reg)(change) vmsb(r) = q(r);"
+  ), path)
+  paid = c(C = 30, A = 10, B = 20)
+  formats = list(paid, array(paid, 3L, list(names(paid))), c(10, 20, 30))
+  for (engine in c("sparse", "legacy")) {
+    m = GEModel$new()
+    m$loadTablo(path)
+    m$setClosure("tax")
+    g = m$gtap()
+    for (header in formats) {
+      attr(header, "record") = "original"
+      input = list(gtapdata = list(paid = header, cost = c(9, 18, 27)))
+      m$setShocks(NULL)
+      m$loadData(input, engine)
+      expect_identical(g$updatedDatabase(), input)
+      m$setShocks(c("tax[a]" = 1, "tax[b]" = 2, "tax[c]" = 3))
+      suppressMessages(m$solveModel(iter = 1L, steps = 1L, engine = engine, postsim = FALSE))
+      updated = g$updatedDatabase()
+      expected = if (is.null(names(header)) && is.null(dim(header))) {
+        c(12, 24, 36)
+      } else c(36, 12, 24)
+      expect_equal(as.numeric(updated$gtapdata$paid), expected)
+      expect_identical(attributes(updated$gtapdata$paid), attributes(header))
+      expect_identical(m$sourceData$loaded_data, input)
+      m$setShocks(NULL)
+      m$loadData(updated, engine)
+      expect_equal(as.numeric(m$data$vmsb), c(12, 24, 36))
+    }
+  }
+})
+
 test_that("GTAP cross-block swaps preserve compact projections and restart state", {
   path = Sys.getenv("GEMODELR_GTAP_V7_TAB")
   skip_if(!file.exists(path), "Set GEMODELR_GTAP_V7_TAB to a local GTAP v7 file")
@@ -240,4 +282,81 @@ test_that("GTAP cross-block swaps preserve compact projections and restart state
   expect_setequal(names(m$solution), names(quota))
   expect_lt(max(abs(m$solution[names(quota)] - quota)), 1e-6)
   expect_equal(g$collectResults()$qxs["chm", "chn", "pol"], -1)
+})
+
+test_that("GTAP tariff calculations retain small changes and positive powers", {
+  m = make_three_region_model()
+  a = array(1, c(1L, 2L, 2L), list(comm = "x", reg = c("a", "b"), reg = c("a", "b")))
+  m$sparseState$data = list(vcif = a, vmsb = a, tms = a)
+  g = m$gtap()
+  for (points in c(1e-14, -1e-14, 1e-100)) {
+    expect_identical(unname(g$tariffShock("x", "a", "b", points)), points)
+  }
+  paid = 1 + 1e-12
+  m$sparseState$data$vmsb[] = paid
+  removal = unname(g$removeTariff("x", "a", "b"))
+  expect_equal(removal / (100 * ((1 - paid) / paid)), 1, tolerance = 1e-14)
+  m$sparseState$data$vmsb[] = 1e18
+  expect_error(g$removeTariff("x", "a", "b"), "power")
+})
+
+test_that("GTAP screening uses a disposable baseline and canonical names", {
+  for (engine in c("sparse", "legacy")) {
+    m = make_three_region_model(engine)
+    m$setShocks(c("tax[north]" = 2))
+    before = m$explicitShocks
+    g = m$gtap()
+    result = g$screenClosure("tax[2]", c('q["south"]' = 3))
+    expect_equal(result$rank, 1)
+    expect_true(result$passed)
+    expect_equal(unname(result$inferred), 2)
+    expect_equal(unname(result$replay), 3)
+    dependent = g$screenClosure("tax[north]", c("q[south]" = 3))
+    expect_false(dependent$unique)
+    expect_false(dependent$feasible)
+    expect_false(dependent$passed)
+    expect_error(g$screenClosure("q[north]", c("q[south]" = 1)), "exogenous")
+    expect_error(g$screenClosure("tax[north]", c("q[north]" = 2),
+                                 fixed = c('tax["north"]' = 1)), "distinct")
+    expect_identical(m$explicitShocks, before)
+    expect_length(m$solution, 0)
+    expect_length(m$.closureSwaps, 0)
+  }
+})
+
+test_that("GTAP preflight and forward replay distinguish rate and volume gaps", {
+  path = Sys.getenv("GEMODELR_GTAP_V7_TAB")
+  skip_if(!file.exists(path), "Set GEMODELR_GTAP_V7_TAB to a local GTAP v7 file")
+  m = GEModel$new()
+  m$loadTablo(path)
+  g = m$gtap()
+  g$setStandardClosure()
+  db = gtapShipment(scale = 0.1)
+  m$loadData(db, engine = "sparse")
+  shock = g$tariffShock("chm", "chn", "pol", 1)
+  zero = g$checkScenario(c(shock, "tms[chm,chn,pol]" = -unname(shock)))
+  expect_false(zero$passed)
+  expect_equal(zero$activeCount, 0L)
+  expect_error(g$checkScenario(c("qxs[chm,chn,pol]" = -1)), "closure")
+  plan = g$checkScenario(shock)
+  expect_true(plan$passed)
+  expect_equal(plan$activeCount, 1L)
+  expect_length(m$explicitShocks, 0)
+  expect_error(g$checkReplay(plan), "solved")
+  m$setShocks(shock)
+  m$solveModel(iter = 1, steps = 1, engine = "sparse", postsim = FALSE)
+  result = g$collectResults()
+  target = c("qxs[chm,chn,pol]" = unname(result$qxs["chm", "chn", "pol"]))
+  check = g$checkReplay(plan, target)
+  expect_equal(check$comparisons$expected[1], 1)
+  expect_equal(check$comparisons$gap[2], 0)
+  expect_true(check$comparisons$passed[2])
+  expect_false(g$checkReplay(plan, target + 1)$passed)
+  expect_error(g$checkReplay(plan, shock), "endogenous")
+  expect_identical(result, g$collectResults())
+  wrong = plan
+  wrong$shocks = 2 * plan$shocks
+  expect_error(g$checkReplay(wrong), "shocks differ")
+  plan$baseline = "other"
+  expect_error(g$checkReplay(plan, target), "same baseline")
 })

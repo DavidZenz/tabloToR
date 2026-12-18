@@ -166,6 +166,21 @@ This migration does not create a compatibility package, rewrite historical
 Phase 2 or benchmark evidence, edit lockfiles directly, create GitHub Pages, or
 authorize publication or remote mutation.
 
+## Numerical acceptance and scenario checks
+
+Both engines now require a relative equation residual of at most `2e-7`,
+including for tiny shocks. The zero case requires an exact zero residual.
+A solve can now fail for an unresolved small pivot even when an older
+version returned numbers. Inspect the closure for dependent constraints
+and check the units of the equations. On a fresh standard baseline use
+`model$gtap()$screenClosure()` for a small inverse design and replay the
+forward shocks with the same integration steps.
+
+Set numeric options to finite scalar values. Integer controls reject
+fractions and vectors. Use `setMemoryBudget(NULL)` to clear a cap.
+Provide a coordinate for every active shock. Iterative Schur diagnostics
+now keep one entry per field for portable checkpoints.
+
 ## Indexed closures
 
 Use `setClosure()` for whole variable names. An indexed argument now raises
