@@ -201,6 +201,15 @@
     return(invisible("current"))
   }
 
+  # Only reviewed earlier GEModelR formats with the exact current fingerprint.
+  # Schema 2 also requires a writer that supports coordinate swaps.
+  if (identical(current$version, "0.3.0") &&
+      lineage$version %in% c("0.1.0", "0.1.1", "0.2.0")) {
+    prior = current
+    prior$version = unname(lineage$version)
+    if (identical(lineage, prior)) return(invisible("current"))
+  }
+
   registry = .serialization_package_lineage_registry()
   matches = registry[["Package-Name"]] == lineage$name &
     registry[["Package-Version"]] == lineage$version &
@@ -671,6 +680,10 @@
     .serialization_stop("schema version is unsupported")
   }
   lineage = .serialization_validate_package_lineage(payload$package_lineage)
+  if (partial && (!identical(lineage, "current") ||
+                  payload$package_lineage$version %in% c("0.1.0", "0.1.1"))) {
+    .serialization_stop("package lineage does not support schema 2")
+  }
   if (!is.character(payload$engine) || length(payload$engine) != 1L ||
       is.na(payload$engine) ||
       !payload$engine %in% c("legacy", "sparse")) {
@@ -1240,6 +1253,30 @@
   payload
 }
 
+.serialization_drop_legacy_loop_bindings = function(payload, restored) {
+  unexpected = setdiff(names(payload$levels),
+                       c(names(restored$data), restored$sparseSpec$post_fields))
+  if (!length(unexpected)) return(payload)
+
+  # Older legacy updates used within() around generated loops. Their final
+  # iterator bindings could leak into both the levels and public data.
+  domains = unlist(lapply(restored$sparseSpec$updates, `[[`, "domains"),
+                   recursive = FALSE)
+  for (domain in domains) {
+    name = domain$index
+    if (!name %in% unexpected) next
+    value = payload$levels[[name]]
+    members = restored$data[[domain$set]]
+    if (!is.character(value) || length(value) != 1L || is.na(value) ||
+        !is.null(attributes(value)) || !is.character(members) ||
+        !length(members) || !identical(value, payload$accepted$data[[name]]) ||
+        !identical(tolower(value), tolower(members[[length(members)]]))) next
+    payload$levels[name] = NULL
+    payload$accepted$data[name] = NULL
+  }
+  payload
+}
+
 .restore_logical_state_payload = function(payload, writer = NULL) {
   .validate_logical_state_payload(payload, writer = writer)
   lineage = .serialization_validate_package_lineage(
@@ -1276,6 +1313,10 @@
     ))
   })
   payload = .serialization_reconcile_set_labels(payload, restored)
+  if (identical(payload$engine, "legacy") &&
+      identical(payload$package_lineage$version, "0.1.0")) {
+    payload = .serialization_drop_legacy_loop_bindings(payload, restored)
+  }
   .validate_reconstructed_logical_state(payload, restored)
 
   accepted_simulation = .serialization_has_accepted_levels(

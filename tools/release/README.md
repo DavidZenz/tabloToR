@@ -3,7 +3,7 @@
 Run from the development Git checkout, choosing one committed revision:
 
 ```sh
-rtk node tools/release/prepare-release.cjs prepare --source-ref HEAD --output /tmp/GEModelR-release-packet --tag v0.1.0
+rtk node tools/release/prepare-release.cjs prepare --source-ref HEAD --output /tmp/GEModelR-release-packet --tag v0.3.0
 rtk node tools/release/prepare-release.cjs verify --packet /tmp/GEModelR-release-packet
 ```
 
@@ -49,19 +49,31 @@ path in the selected commit. Private planning/release/provenance paths cannot
 be included, and package implementation plus notices cannot be silently dropped.
 
 ```sh
-rtk node tools/release/prepare-release.cjs stage-public-source --packet /tmp/GEModelR-release-packet
+rtk node tools/release/prepare-release.cjs stage-public-source --packet /tmp/GEModelR-release-packet \
+  --public-base /path/to/clean-public-checkout --public-parent FULL_VERIFIED_PUBLIC_MAIN_COMMIT
 rtk node tools/release/prepare-release.cjs qualify --packet /tmp/GEModelR-release-packet --library /existing/supported-library
 rtk node tools/release/prepare-release.cjs verify --packet /tmp/GEModelR-release-packet
 rtk node tools/release/prepare-release.cjs verify --packet /tmp/GEModelR-release-packet --for-publication
 ```
 
-Staging constructs a separate local repository with one deterministic root commit,
-no configured remote, and exactly the selected committed blobs/modes. It preserves
-both development and public commit/tree identities. The development repository's
-history, refs, index and dirty files are untouched. The local public repository is
-private review material, not automatically a publishable artifact or a mirror.
-Only `main` and an optional matching intended tag are accepted; conflicting or
-additional refs are rejected. No tag is created by these commands.
+For a repeat release, pass both the clean public checkout on `main` and its
+independently verified full tip hash. Staging requires the published release
+tags and a newer version. It imports the public parent and tags into an
+isolated local repository without a remote. The new commit has exactly that
+parent and the selected files and modes. The private inventory binds the
+parent and tag objects. Verify checks them again and rejects unrelated refs.
+Neither checkout is changed. No tag is created.
+
+If the previous version reached public `main` without a release tag, also
+pass `--prior-packet /path/to/retained-packet` when staging. Verify its
+review digest against the previous publication record first. Staging requires
+publication readiness and exact agreement on the parent commit, tree,
+package version and previous tag objects. The new private inventory retains
+the previous packet digest. All normal ancestry and increment checks apply.
+
+Omitting both options is reserved for the first publication of an empty
+repository. That mode produces a single root and cannot update GEModelR's
+existing history.
 
 Qualification first probes the already-installed Matrix floor without loading or
 installing a package. It retains one offline canonical release-guard result from
@@ -119,7 +131,7 @@ The standalone smoke is invoked in a fresh process with an already supported
 isolated package library:
 
 ```sh
-rtk proxy env GEModelR_TEST_LIBRARY=/tmp/release-library GEModelR_EXPECTED_VERSION=0.1.0 GEModelR_DISTRIBUTION_CHANNEL=local GEModelR_EXPECTED_SOURCE_COMMIT=FULL_COMMIT Rscript --vanilla /tmp/GEModelR-release-packet/public/run-installed-release-smoke.R
+rtk proxy env GEModelR_TEST_LIBRARY=/tmp/release-library GEModelR_EXPECTED_VERSION=0.3.0 GEModelR_DISTRIBUTION_CHANNEL=local GEModelR_EXPECTED_SOURCE_COMMIT=FULL_COMMIT Rscript --vanilla /tmp/GEModelR-release-packet/public/run-installed-release-smoke.R
 ```
 
 Use `local`, `github`, or `runiverse` as the channel. For GitHub, the caller must
@@ -169,31 +181,31 @@ executables, and Markdown checks need Pandoc on `PATH`.
 ## Development and publication history
 
 Keep the current development checkout's `origin` and full history unchanged.
-The canonical `git@github.com:DavidZenz/GEModelR.git` repository is a separate
-publication destination; the maintainer has created it as an empty public repo.
-Its initial public branch is intended to be `main`.
-
-For the first publication, `prepare` freezes one development commit and
-`stage-public-source` writes only its explicit public allowlist into a new local
-repository. That repository has one root commit, no development-history parents,
-and no remote. Its public tree, source files and separate development/public
-identities are verified before any publication decision. Do not push development
-`master`, mirror development refs, copy `.git`, or merge development history into
-the publication repository. The CLI commands above never push or deploy.
-
-Later releases should append commits to the existing public release history from
-a clean public checkout, applying only the new reviewed snapshot. Use normal
-fast-forward updates and retain prior public tags; do not force-push another
-orphan root. The current staging CLI prepares an initial root, so repeat-release
-parenting must be handled explicitly before a later publication, rather than
-assuming that a newly staged root can fast-forward the existing public branch.
-
-The maintainer's creation of the empty target establishes its location, not
-approval of any particular source snapshot, archive, tag, or hosted deployment.
+The canonical `git@github.com:DavidZenz/GEModelR.git` repository has
+its own public history on `main`. Check the remote tip and release tags again
+before any separately authorized fast-forward update. If they move, repeat
+the rehearsal with a fresh checkout. Never merge development history or
+force-push a replacement root. The registry file in the packet is a proposed
+tag pin. The live registry currently builds `main`, so updating public `main`
+can trigger distribution even before creating a tag.
 
 The local qualification runner permits thirty minutes for the complete archive
 check and five minutes for each other command. A timeout remains a real command
 failure with its raw evidence retained.
+
+## Check the registered package name
+
+The published v3 evidence format uses `--patch-version`. For 0.3.0 the
+permitted previous registration is exactly 0.2.0. The checks still require
+the canonical repository, a single matching search result, the same owner
+and the R-universe build at the current public `main` commit.
+
+```sh
+rtk Rscript --vanilla tools/check_name_availability.R --name GEModelR --check-kind release --authorized-repository DavidZenz/GEModelR --patch-version 0.3.0 --output /tmp/GEModelR-0.3.0-name-review.md
+```
+
+Keep the generated report private pending review. A successful lookup does
+not supply the reviewer, approval date or authority to publish.
 
 ## Provenance proposal
 
@@ -310,10 +322,15 @@ The source verifier additionally runs the identity and serializer checks.
 
 The tracked-source identity check compares against the historical occurrence
 inventory plus `docs/release/IDENTITY-CHANGES.csv`. The comparison covers
-15 line moves, a README link rewrite and the removal of one temporary-file
-prefix in the serializer. The scanner pins both input digests. It rejects new
+line moves, README link edits, a removed temporary-file prefix in the
+serializer and the replacement of two inherited parser helpers by one
+scanner. The ledger retains their common upstream origin. The identity
+check pins both input digests. It rejects new
 keys, category changes, increases in occurrence counts and edits to immutable
-evidence. The original migration check continues to use its original inventory.
+evidence. When the private source manifest is tracked, the current check also
+requires exactly one reference to the predecessor fixture. Its CSV row must
+match the reviewed schema, filename and SHA-256 digest. The original migration
+check continues to use its original inventory.
 
 To inspect future drift, run `tools/seal_phase03_identity.R --propose-exact-rows`
 with `--output` pointing to a new private CSV outside the checkout. Compare each

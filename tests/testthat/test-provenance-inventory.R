@@ -781,8 +781,10 @@ test_that("current identity comparisons preserve the exact historical evidence",
   expect_identical(tool$identity_current_allowlist(root, prior), expected)
   expect_identical(prior, tool$identity_read_historical_allowlist(path))
   expect_identical(prior$file_digest, expected$file_digest)
-  expect_identical(sum(as.integer(prior$expected_count)) -
-                     sum(as.integer(expected$expected_count)), 1L)
+  reductions = as.integer(prior$expected_count) - as.integer(expected$expected_count)
+  expect_identical(prior$path[reductions != 0L], "R/modelSerialization.R")
+  expect_identical(reductions[reductions != 0L], 1L)
+  expect_identical(expected$expected_count[reductions != 0L], "4")
   expect_error(tool$identity_apply_current_changes(prior, rbind(changes, changes[1L, ])),
                "IDENTITY_CHANGES_INVALID")
   for (field in c("path", "category", "prior_count", "prior_digest", "current_digest")) {
@@ -807,10 +809,30 @@ test_that("current identity comparisons preserve the exact historical evidence",
             row.names = FALSE)
   expect_error(tool$identity_current_allowlist(fixture, prior), "IDENTITY_CHANGES_DIGEST")
   # Explicit historical comparisons must still fail on different source bytes.
+  has_manifest = "docs/release/SOURCE-MANIFEST.csv" %in% tool$identity_git_tracked_paths(root)
   expect_error(tool$identity_check_occurrences(root = root, allowlist_path = path),
-               "UNEXPECTED_OLD_IDENTITY_DRIFT")
+               if (has_manifest) "UNEXPECTED_OLD_IDENTITY_MISSING" else "UNEXPECTED_OLD_IDENTITY_DRIFT")
   # Exercise the scanner including active-owner detection on the development tree.
   expect_true(tool$identity_check_occurrences(root = root)$clean)
+})
+
+test_that("the private inventory can repeat only the exact predecessor fixture row", {
+  root = dirname(dirname(provenance_script_path()))
+  tool = new.env(parent = globalenv())
+  sys.source(file.path(root, "tools/check_identity_migration.R"), envir = tool)
+  seal = read.dcf(file.path(root, "inst/migration/predecessor-fingerprints.dcf"))
+  row = sprintf('"gemodelr-source-v2","%s","%s"', seal[1L, "Fixture-Path"],
+                seal[1L, "Fixture-Digest"])
+  ref = tool$identity_manifest_reference(c("header", row))
+  expect_identical(ref$expected_count, "1")
+  expect_identical(ref$literal_or_line_digest,
+                   tool$identity_hash_raw(charToRaw(paste0("content:2:1:", row, "\n"))))
+  for (bad in list("header", c(row, row), c(row, tool$identity_old_token()),
+                   sub("schema1", "schema2", row), sub("v2", "v1", row),
+                   sub(seal[1L, "Fixture-Digest"], strrep("0", 64L), row),
+                   paste0(row, ",extra"))) {
+    expect_error(tool$identity_manifest_reference(bad), "IDENTITY_MANIFEST_REFERENCE")
+  }
 })
 
 test_that("installed native mirror keys use the current package identity", {

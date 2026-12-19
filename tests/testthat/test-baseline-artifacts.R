@@ -136,11 +136,12 @@ test_that("proposal and check modes cannot mutate accepted canonical artifacts",
   expect_false(clean$clean)
   changed = refresh$phase02_diff_frame(canonical, proposal)
   changed = changed[changed$status != "unchanged", , drop = FALSE]
-  expect_equal(nrow(changed), 4L)
+  expect_equal(nrow(changed), 5L)
   expect_identical(sort(unique(changed$artifact)), "fingerprints.dcf")
   expect_setequal(
     changed$key,
-    c("Source-Fingerprint", "Source-File-Count", "Package-Name", "Package-Signature")
+    c("Source-Fingerprint", "Source-File-Count", "Package-Name", "Package-Version",
+      "Package-Signature")
   )
   expect_true(all(changed$status == "changed"))
 

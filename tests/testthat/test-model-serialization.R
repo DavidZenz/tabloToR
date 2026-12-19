@@ -48,10 +48,98 @@ test_that("saveState writes exact current GEModelR package lineage", {
     payload$package_lineage,
     list(
       name = "GEModelR",
-      version = "0.1.0",
+      version = "0.3.0",
       source_fingerprint = unname(registry$`Source-Fingerprint`)
     )
   )
+})
+
+test_that("published schema-1 versions restore and upgrade without relaxing lineage", {
+  saved = withr::local_tempfile()
+  upgraded = withr::local_tempfile()
+  for (engine in c("sparse", "legacy")) {
+    model = make_three_region_model(engine)
+    set_three_region_shocks(model, "preferred", c(1, 2, -1))
+    solve_three_region_once(model, engine)
+    model$saveState(saved)
+    original = readRDS(saved)
+    expect_identical(original$schema_version, 1L)
+    for (version in c("0.1.0", "0.1.1")) {
+      payload = original
+      payload$package_lineage$version = version
+      saveRDS(payload, saved, version = 3L)
+      restored = GEModel$new()
+      restored$loadState(saved)
+      expect_identical(restored$solution, model$solution)
+      restored$saveState(upgraded)
+      expect_identical(readRDS(upgraded)$package_lineage, original$package_lineage)
+
+      invalid = payload
+      invalid$package_lineage$source_fingerprint = strrep("0", 32L)
+      saveRDS(invalid, saved, version = 3L)
+      expect_error(restored$loadState(saved), "package lineage is not allowlisted")
+      expect_identical(restored$solution, model$solution)
+      invalid = payload
+      invalid$schema_version = 2L
+      invalid$swaps = list(endo = 'tax["south"]', exo = 'q["south"]')
+      saveRDS(invalid, saved, version = 3L)
+      expect_error(restored$loadState(saved), "package lineage does not support schema 2")
+      expect_identical(restored$solution, model$solution)
+    }
+  }
+})
+
+test_that("legacy data can be checkpointed before shocks are supplied", {
+  model = make_three_region_model("legacy")
+  saved = withr::local_tempfile()
+  model$saveState(saved)
+  expect_length(readRDS(saved)$shocks$values, 0)
+  restored = GEModel$new()
+  restored$loadState(saved)
+  expect_identical(restored$loadedEngine, "legacy")
+  expect_identical(restored$data$stock, model$data$stock)
+})
+
+test_that("legacy 0.1.0 checkpoints discard only verified transient loop bindings", {
+  tablo = withr::local_tempfile(fileext = ".tab")
+  writeLines(c(
+    "SET zone (west,east);", "COEFFICIENT (all,r,zone) stock(r);",
+    'READ stock FROM FILE basedata HEADER "STOK";',
+    "VARIABLE (change)(all,r,zone) a(r);",
+    "VARIABLE (change)(all,r,zone) x(r);",
+    "EQUATION movement (all,r,zone) x(r) = a(r);",
+    "UPDATE (change)(all,r,zone) stock(r) = a(r);"
+  ), tablo, useBytes = TRUE)
+  model = GEModel$new()
+  model$loadTablo(tablo)
+  model$setClosure("a")
+  model$loadData(list(basedata = list(stok = c(10, 20))), engine = "legacy")
+  model$setShocks(c('a["west"]' = 3))
+  suppressMessages(model$solveModel(iter = 1L, steps = 1L, engine = "legacy"))
+  saved = withr::local_tempfile()
+  model$saveState(saved)
+  payload = readRDS(saved)
+  expect_false("r" %in% names(payload$levels))
+  payload$package_lineage$version = "0.1.0"
+  payload$levels$r = "east"
+  payload$accepted$data$r = "east"
+  saveRDS(payload, saved, version = 3L)
+
+  restored = GEModel$new()
+  restored$loadState(saved)
+  expect_identical(restored$data$stock, model$data$stock)
+  expect_false("r" %in% names(restored$data))
+
+  invalid = payload
+  invalid$levels$r = "west"
+  invalid$accepted$data$r = "west"
+  saveRDS(invalid, saved, version = 3L)
+  expect_error(restored$loadState(saved), "levels fields do not match")
+  expect_identical(restored$data$stock, model$data$stock)
+
+  payload$package_lineage$version = "0.1.1"
+  saveRDS(payload, saved, version = 3L)
+  expect_error(restored$loadState(saved), "levels fields do not match")
 })
 
 test_that("source fingerprints canonicalize text in values and array labels", {
